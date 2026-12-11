@@ -71,11 +71,20 @@ describe('Vertex AI standard Gemini stream', () => {
       today: { requests: 1, inputTokens: 10, outputTokens: 5 },
     })
 
-    fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { code: 429, details: [
+    const rejected429 = () => new Response(JSON.stringify({ error: { code: 429, details: [
       { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'aiplatform.googleapis.com/global_generate_content_requests_per_minute_per_project_per_base_model', quotaId: '/min/project/base_model', quotaValue: '600' }] },
       { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '2.5s' },
-    ] } }), { status: 429, headers: { 'content-type': 'application/json' } }))
-    await expect(collect(adapter.stream(prompt))).rejects.toMatchObject({ code: 'RATE_LIMIT' })
+    ] } }), { status: 429, headers: { 'content-type': 'application/json' } })
+    // 429 按上游 RetryInfo 延迟重试到上限（1 次初发 + 2 次重试）才报错。
+    vi.useFakeTimers()
+    try {
+      fetch.mockImplementation(async () => rejected429())
+      const failing = collect(adapter.stream(prompt))
+      const outcome = failing.then(() => undefined, error => error)
+      await vi.runAllTimersAsync()
+      await expect(failing).rejects.toMatchObject({ code: 'RATE_LIMIT' })
+    } finally { vi.useRealTimers() }
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect(usage.snapshot().last429).toMatchObject({
       source: 'http',
       model: wire,
@@ -84,7 +93,66 @@ describe('Vertex AI standard Gemini stream', () => {
       quotaValue: '600',
       quotaMetric: 'aiplatform.googleapis.com/global_generate_content_requests_per_minute_per_project_per_base_model',
     })
-    expect(usage.snapshot().today).toMatchObject({ requests: 2, reportedRequests: 1 })
+    // 每次被拒绝的派发都是一次真实请求；3 次 429 派发（1 次初发 + 2 次重试）+ 1 次成功。
+    expect(usage.snapshot().today).toMatchObject({ requests: 4, reportedRequests: 1 })
+  })
+
+  it('retries account-level 403 rate limits with one-minute increments then succeeds', async () => {
+    const { adapter, fetch, usage } = fixture()
+    const forbidden = () => Response.json({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'Quota exceeded for requests per minute.' } }, { status: 403 })
+    vi.useFakeTimers()
+    try {
+      fetch.mockImplementationOnce(async () => forbidden())
+        .mockImplementationOnce(async () => forbidden())
+        .mockImplementationOnce(async () => sse({ ...event([{ text: 'recovered' }], 'STOP'), usageMetadata: { promptTokenCount: 4, candidatesTokenCount: 2 } }))
+      const stream = collect(adapter.stream(prompt))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(59_999)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(119_999)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      await vi.advanceTimersByTimeAsync(0)
+      const chunks = await stream
+      expect(chunks.flatMap(chunk => chunk.type === 'text-delta' ? [chunk.text] : []).join('')).toBe('recovered')
+    } finally { vi.useRealTimers() }
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(usage.snapshot().today).toMatchObject({ requests: 3, reportedRequests: 1 })
+  })
+
+  it('gives up after three escalating 403 retries and reports rate limit instead of permission guidance', async () => {
+    const { adapter, fetch } = fixture()
+    vi.useFakeTimers()
+    try {
+      fetch.mockImplementation(async () => Response.json({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'resource exhausted fixture-token must not surface' } }, { status: 403 }))
+      const failing = collect(adapter.stream(prompt))
+      const outcome = failing.then(() => undefined, error => error)
+      await vi.runAllTimersAsync()
+      const error = expect(failing).rejects
+      await error.toMatchObject({ code: 'RATE_LIMIT', failure: { status: 403 } })
+      await error.toThrow(/账号级限流/u)
+      await error.toThrow(/^(?!.*resource exhausted)(?!.*fixture-token).*Vertex AI/su)
+    } finally { vi.useRealTimers() }
+    // 1 次初发 + 3 次重试（等待 1、2、3 分钟）。
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
+  it('cancels during the forbidden backoff without dispatching further attempts', async () => {
+    const { adapter, fetch } = fixture()
+    vi.useFakeTimers()
+    try {
+      fetch.mockImplementation(async () => Response.json({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'rate limited' } }, { status: 403 }))
+      const controller = new AbortController()
+      const chunks = collect(adapter.stream({ ...prompt, signal: controller.signal }))
+      await vi.advanceTimersByTimeAsync(30_000)
+      controller.abort()
+      await expect(chunks).resolves.toEqual([expect.objectContaining({ type: 'finish', reason: expect.objectContaining({ kind: 'aborted' }) })])
+    } finally { vi.useRealTimers() }
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it('uses resolved project, region and credential source for the day without exposing those identifiers', async () => {
@@ -261,13 +329,27 @@ describe('Vertex AI standard Gemini stream', () => {
     expect(usage.snapshot().today).toMatchObject(expected)
   })
 
-  it.each([[401, 'AUTH'], [403, 'FORBIDDEN'], [404, 'INVALID_MODEL'], [429, 'RATE_LIMIT'], [503, 'UPSTREAM']])('maps HTTP %i to %s and never retries/falls back', async (status, code) => {
+  it.each([[401, 'AUTH'], [404, 'INVALID_MODEL'], [503, 'UPSTREAM']])('maps HTTP %i to %s and never retries/falls back', async (status, code) => {
     const { adapter, fetch } = fixture()
     fetch.mockResolvedValueOnce(new Response('fixture-token must not surface', { status }))
     const error = collect(adapter.stream(prompt))
     await expect(error).rejects.toMatchObject({ code, failure: { status } })
     await expect(error).rejects.toThrow(/^(?!.*fixture-token).*Vertex AI/su)
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([[403, 'RATE_LIMIT'], [429, 'RATE_LIMIT']])('HTTP %i 限流在延迟重试耗尽后才以 %s 报错，且不泄露令牌', async (status, code) => {
+    const { adapter, fetch } = fixture()
+    fetch.mockImplementation(async () => new Response('fixture-token must not surface', { status }))
+    vi.useFakeTimers()
+    try {
+      const failing = collect(adapter.stream(prompt))
+      const outcome = failing.then(() => undefined, error => error)
+      await vi.runAllTimersAsync()
+      await expect(failing).rejects.toMatchObject({ code, failure: { status } })
+      await expect(failing).rejects.toThrow(/^(?!.*fixture-token).*Vertex AI/su)
+    } finally { vi.useRealTimers() }
+    expect(fetch).toHaveBeenCalledTimes(status === 403 ? 4 : 3)
   })
 
   it.each([

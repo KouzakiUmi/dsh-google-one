@@ -12,7 +12,7 @@
 
 ### npm 包
 
-0.3.2 在 0.3.1 基础上改进设置页体验：区域选择器、高级字段折叠、首次配置引导与表单校验提示。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.3.2` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.3.2)
+0.3.3 新增 Vertex AI 限流延迟重试：429 尊重上游退避建议，其他 403 按账号级限流递增等待；权限门禁直接报错，流开始输出后不重试。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.3.3` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.3.3)
 
 更新时请通过目标插件管理器或目标 CLI 只更新本包，可用 `plugin --help` 查看对应入口。
 
@@ -21,7 +21,7 @@
 从本版源码执行 `npm ci --ignore-scripts`、`npm run check` 和 `npm pack`。安装刚生成的 tarball，或在插件管理器中选择已取得的同版文件。[构建与清单验证](development.md#构建与本地打包)
 
 ```console
-dsh plugin --profile web add ./dsh-google-one-0.3.2.tgz
+dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
 ```
 
 示例使用公共 CLI 的 `web` Profile，文件名以实际打包结果为准。仓库的发布工作流将发布包上传到 npm。
@@ -73,6 +73,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.2.tgz
 - **本地用量**：按请求发出时的太平洋日、当前范围和上游模型累计。回执可以分多帧到达：同一分项取最后一个已报告值（包括 0），缺省不覆盖前值。传给 DSH 的输出包含思考；估价时把普通输出、思考与缓存输入分开，不重复计价。跨午夜返回的请求仍记在派发日。日汇总在本地保存；最近一分钟窗口和最近一次 429 只在内存。本地存储不可用时仍可使用模型，面板会提示不能保证重启后恢复。
 - **配额限额**：只有点「联网查配额」才查询 Service Usage 和 Cloud Monitoring。前者列出项目每模型 RPM / TPM / 每日 token 限额，后者返回项目最近 1 小时内各时间序列的最新采样。它们不是小时总量、剩余额度或跨项目合计。未查询不会显示为零；同一配置下再次查询失败会保留上次成功结果。
 - **费用估算**：只计算有用量和相应标准在线文本单价的分项；一次 429、不完整回执或缺缓存价不会抹掉已有小计。若完全无法定价，面板提示费用未知，而非 0。估算按 Billing Catalog 目录价，不包括合同折扣、税费、汇率、批量等差异，**不是 Google 账单**。模型与调用位置必须匹配，不借用相近型号、预览版或其他区域的价格。思考费只用同范围的独立思考价，或目录明确包含思考的输出价；不确定时不计入小计。
+- **限流自动重试（0.3.3 起）**：请求尚未产生任何内容时，HTTP 429 会在上游 RetryInfo / Retry-After 建议的延迟后自动重试（最多 2 次，无建议时 2 秒起指数退避）；其他 403 按账号级限流处理，分别等待 1、2、3 分钟后重试（最多 3 次）。账单资格与 IAM 权限类 403 重试没有意义，仍直接报错。开始输出文本后不再重试，避免重复内容；等待期间取消对话会立即停止等待。每次被拒绝的派发都计入本地请求数。
 
 「联网更新价格」只请求新目录并重算本机估算，不会顺带查配额。旧目录满 24 小时后仍可用于带过期提示的估算；刷新失败保留上次成功时间。取得新价格但未能保存到磁盘，也会单独标注。以上操作均不发送模型生成请求。
 
@@ -137,7 +138,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.2.tgz
 | 模型选择器里没有本插件 | 两条路由开关都关闭，或 Client / remote 未装载 | 在设置页开启 AI Studio 或 Vertex AI 并保存；确认 Host 与 Client 同版本，开发时核对 `$mount` 与依赖，避免让贡献型 remote 等待自身。 |
 | `AUTH`（AI Studio） | 凭据服务缺席、引用名不对或 key 未配置 | 核对 `aistudioCredentialRef` 指向的凭据是否存在；宿主需装载凭据 provider（如 `dsh-credentials-local`）。日志不要附 key。 |
 | `AUTH`（Vertex AI） | 所选来源无法取得令牌 | 在 Vertex AI 页确认生效项目、区域与来源。文件模式核对 Host 可读的 JSON 绝对路径，环境模式核对宿主进程的环境变量，gcloud 模式核对同一系统用户的 ADC 与 gcloud 可执行文件。保存后重新检查凭据。 |
-| `FORBIDDEN`（Vertex AI 403） | 账单账号不合格，或缺少 `roles/aiplatform.user` | 按错误文案区分：前者改用合格的付费账单账号，后者在 IAM 里补权限。上游原话不进入错误消息。 |
+| `FORBIDDEN`（Vertex AI 403） | 账单账号不合格，或缺少 `roles/aiplatform.user` | 按错误文案区分：前者改用合格的付费账单账号，后者在 IAM 里补权限。上游原话不进入错误消息。其他 403 视为账号级限流，已自动延迟重试（见上方「限流自动重试」）。 |
 | `INVALID_MODEL` | 模型未配置、映射目标无效或上游 404 | 在设置页重新拉取目录并选择可用型号；核对 `modelOverrides.target` 是否指向存在的 ID。 |
 | `UNSUPPORTED_MODALITY` | 请求里带了图片块 | 两条路由首期只支持文本；先把图片转成文本。 |
 | `UNSUPPORTED_REASONING_EFFORT` | 所选档位不被该型号支持 | 改用该型号开放的档位；档位列表随映射型号变化。 |

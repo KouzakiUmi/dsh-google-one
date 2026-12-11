@@ -18,10 +18,10 @@
 
 ## 快速开始
 
-使用目标 DSH Profile 的插件管理器安装 `dsh-google-one@0.3.2`。在公共 CLI 中可运行下面的命令。[安装与更新](docs/reference.md#安装与更新)
+使用目标 DSH Profile 的插件管理器安装 `dsh-google-one@0.3.3`。在公共 CLI 中可运行下面的命令。[安装与更新](docs/reference.md#安装与更新)
 
 ```console
-dsh plugin --profile web add dsh-google-one@0.3.2
+dsh plugin --profile web add dsh-google-one@0.3.3
 ```
 
 `web` 是公共 CLI 的示例 Profile。DSH NEXT Desktop 请用目标桌面壳提供的 Desktop CLI 或其插件管理页，重载后在设置中打开 **Google One**。[安装与更新说明](docs/reference.md#安装与更新)

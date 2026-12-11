@@ -19,6 +19,16 @@ import type { VertexSettingsBus } from './settings-bus.js'
 const BLOCKS = createGeminiBlockAssembler({ label: VERTEX_LABEL, idPrefix: VERTEX_PROVIDER_ID })
 const { finishChunk, mapFinishReason, safeProviderErrorCode } = BLOCKS
 const HEADER_TIMEOUT_MS = 60_000
+// 限流重试：有界次数、指数退避加抖动；上游 RetryInfo / Retry-After 建议优先但截断。
+// 重试只在任何内容块发出之前进行；流已开始输出后不重试，避免重复文本。
+// Vertex 的账号级限流经常以 403 形式返回：按用户口径统一走线性分钟退避，
+// 第一次失败等 1 分钟，每次再失败递增 1 分钟；HTTP 429 走上游建议的短退避。
+const MAX_FORBIDDEN_RETRIES = 3
+const MAX_429_RETRIES = 2
+const FORBIDDEN_STEP_MS = 60_000
+const RETRY_BASE_MS = 2_000
+const RETRY_CAP_MS = 30_000
+const RETRY_HINT_CAP_MS = 120_000
 
 interface VertexAdapterOptions {
   settings: VertexSettingsBus
@@ -157,24 +167,36 @@ export class VertexAdapter extends LlmAdapter {
       const token = await this.options.token(signal)
       this.syncScope()
       if (signal.aborted) { yield finishChunk('aborted', 'CANCELLED'); return }
-      const response = await this.post(vertexStreamUrl(target), token, target, request, transport, requestSignal, () => {
+      const url = vertexStreamUrl(target)
+      let response: Response | undefined
+      let analysis: VertexErrorAnalysis | undefined
+      for (let rejection = 0; ; rejection++) {
+        response = await this.post(url, token, target, request, transport, requestSignal, () => {
+          this.syncScope()
+          requestSignal.throwIfAborted()
+          attempt = usage.start(target.wireModel)
+          // Seal any observation already made, even if a cancelled consumer never resumes the iterator.
+          if (attempt !== undefined) requestSignal.addEventListener('abort', onAbort, { once: true })
+        })
+        if (requestSignal.aborted) {
+          void response.body?.cancel().catch(() => undefined)
+          signal.throwIfAborted()
+          throw llmError('等待 Vertex AI 响应超时', 'TIMEOUT')
+        }
+        if (response.ok) break
+        // 错误体只能读取一次：429 / 403 的统一分析同时服务重试判定与错误分类。
+        if (response.status === 429 || response.status === 403) analysis = await analyzeVertexError(response, requestSignal)
+        if (analysis?.details !== undefined && !requestSignal.aborted) usage.record429(attempt, 'http', analysis.details)
+        const retryCap = response.status === 403 ? MAX_FORBIDDEN_RETRIES : MAX_429_RETRIES
+        if (!retryableRateLimit(response.status, analysis) || rejection >= retryCap) {
+          throw await statusError(response, requestSignal, analysis)
+        }
+        // 尚未收到任何内容帧，重发是幂等的；被拒绝的派发仍计一次请求。
+        usage.finish(attempt)
+        attempt = undefined
+        await sleep(rateLimitDelayMs(response.status, analysis, rejection), requestSignal)
         this.syncScope()
         requestSignal.throwIfAborted()
-        attempt = usage.start(target.wireModel)
-        // Seal any observation already made, even if a cancelled consumer never resumes the iterator.
-        if (attempt !== undefined) requestSignal.addEventListener('abort', onAbort, { once: true })
-      })
-      if (requestSignal.aborted) {
-        void response.body?.cancel().catch(() => undefined)
-        signal.throwIfAborted()
-        throw llmError('等待 Vertex AI 响应超时', 'TIMEOUT')
-      }
-      if (!response.ok) {
-        if (response.status === 429) {
-          const details = await readVertexRateLimit(response, requestSignal)
-          if (details !== undefined && !requestSignal.aborted) usage.record429(attempt, 'http', details)
-        }
-        throw await statusError(response, requestSignal)
       }
       for await (const chunk of streamResponse(response, requestSignal, target, attempt, usage, metadata => { observed = metadata })) {
         if (chunk.type === 'usage') normalized = chunk.usage
@@ -250,7 +272,80 @@ async function* streamResponse(response: Response, signal: AbortSignal, target: 
     'STOP', undefined, vertexReplayState(target, states))
 }
 
-async function statusError(response: Response, signal: AbortSignal): Promise<LlmError> {
+interface VertexErrorAnalysis {
+  details?: VertexRateLimitDetails
+  gate?: 'billing' | 'iam'
+}
+
+/**
+ * 一次性读取并解析 429 / 403 的错误体：配额详情（QuotaFailure / RetryInfo /
+ * Retry-After）与 403 的权限门禁分类共用同一份结果，错误体不会被重复消费。
+ * 上游原话绝不进入返回值。
+ */
+async function analyzeVertexError(response: Response, signal: AbortSignal): Promise<VertexErrorAnalysis | undefined> {
+  try {
+    const text = await readProxyText(response, { signal, maxBytes: 64 * 1024, totalTimeoutMs: 5_000 })
+    const raw: unknown = JSON.parse(text)
+    const error = isRecord(raw) && isRecord(raw.error) ? raw.error : undefined
+    const analysis: VertexErrorAnalysis = {}
+    let has = false
+    const details = parseQuotaDetails(error)
+    if (details !== undefined) { analysis.details = details; has = true }
+    const header = response.headers.get('retry-after')
+    if (analysis.details === undefined && header !== null && /^\d{1,10}$/u.test(header)) {
+      analysis.details = { retryAfterMs: Number(header) * 1000 }
+      has = true
+    }
+    const message = error !== undefined && typeof error.message === 'string' ? error.message : undefined
+    if (message !== undefined) {
+      if (/eligible paid billing account/u.test(message)) { analysis.gate = 'billing'; has = true }
+      else if (/aiplatform\.endpoints\.predict/u.test(message)) { analysis.gate = 'iam'; has = true }
+    }
+    return has ? analysis : {}
+  } catch { return undefined }
+}
+
+/**
+ * 该 HTTP 拒绝是否值得延迟重试：
+ * - 429 是明确的限流，总是重试；
+ * - 403 在 Vertex 上多是账号级限流，除确定性权限门禁（账单资格、IAM）外一律按限流重试。
+ * 权限门禁重试不会成功，直接报错让用户修正配置。
+ */
+function retryableRateLimit(status: number, analysis: VertexErrorAnalysis | undefined): boolean {
+  if (status === 429) return true
+  if (status === 403) return analysis?.gate === undefined
+  return false
+}
+
+/**
+ * 重试前的等待时间：
+ * - 403（账号级限流）按线性分钟递增：第 1/2/3 次失败后分别等 1/2/3 分钟；
+ * - 429 优先上游 RetryInfo / Retry-After 建议（截断），否则 2 秒起的短指数退避。
+ */
+function rateLimitDelayMs(status: number, analysis: VertexErrorAnalysis | undefined, rejection: number): number {
+  if (status === 403) return FORBIDDEN_STEP_MS * (rejection + 1)
+  const hint = analysis?.details?.retryAfterMs
+  if (hint !== undefined && hint > 0) return Math.min(hint, RETRY_HINT_CAP_MS)
+  return Math.min(RETRY_BASE_MS * 2 ** rejection, RETRY_CAP_MS)
+}
+
+/** 可中断的延迟等待：取消、范围切换或宿主终止信号都会立即结束等待。 */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal.reason instanceof Error ? signal.reason : new Error('aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function statusError(response: Response, signal: AbortSignal, analysis?: VertexErrorAnalysis): Promise<LlmError> {
   const status = response.status
   if (status === 400) {
     try {
@@ -262,35 +357,14 @@ async function statusError(response: Response, signal: AbortSignal): Promise<Llm
     } catch { /* Use HTTP status if the error body is unavailable, oversized or not JSON. */ }
   }
   if (status === 403) {
-    const gate = await readForbiddenGate(response, signal)
-    if (gate === 'billing') return llmError('Vertex AI 上游错误（403）；该模型要求合格的付费账单账号，当前账单账号不符合条件', 'FORBIDDEN', { status })
-    if (gate === 'iam') return llmError('Vertex AI 上游错误（403）；当前账号缺少 Vertex AI 使用权限，请授予 roles/aiplatform.user', 'FORBIDDEN', { status })
+    if (analysis?.gate === 'billing') return llmError('Vertex AI 上游错误（403）；该模型要求合格的付费账单账号，当前账单账号不符合条件', 'FORBIDDEN', { status })
+    if (analysis?.gate === 'iam') return llmError('Vertex AI 上游错误（403）；当前账号缺少 Vertex AI 使用权限，请授予 roles/aiplatform.user', 'FORBIDDEN', { status })
+    // 其他 403 已按账号级限流重试到上限：告诉用户这是限流而不是权限配置错误。
+    return llmError('Vertex AI 上游错误（403）；账号级限流在多次延迟重试后仍未解除，请稍后再试或检查项目配额', 'RATE_LIMIT', { status })
   }
   const detail = status === 401 ? '；请检查应用默认凭据' : status === 403 ? '；请检查项目 IAM 权限与 Vertex AI API'
     : status === 404 ? '；请检查模型 ID 与项目所选区域' : ''
   return llmError(`Vertex AI 上游错误（${status}）${detail}`, status === 404 ? 'INVALID_MODEL' : safeProviderErrorCode(undefined, status), { status })
-}
-
-/**
- * Which gate a 403 names, read from the error body without echoing it: the
- * billing eligibility gate and the `aiplatform.endpoints.predict` permission
- * gate read alike as a bare 403 and need different fixes.
- */
-async function readForbiddenGate(response: Response, signal: AbortSignal): Promise<'billing' | 'iam' | undefined> {
-  try {
-    const text = await readProxyText(response, { signal, maxBytes: 32 * 1024, totalTimeoutMs: 5_000 })
-    const raw: unknown = JSON.parse(text)
-    const message = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>).error
-      : undefined
-    const detail = message !== null && typeof message === 'object' && !Array.isArray(message)
-      ? (message as Record<string, unknown>).message
-      : undefined
-    if (typeof detail !== 'string') return undefined
-    if (/eligible paid billing account/u.test(detail)) return 'billing'
-    if (/aiplatform\.endpoints\.predict/u.test(detail)) return 'iam'
-    return undefined
-  } catch { return undefined }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -319,20 +393,6 @@ function parseQuotaDetails(error: Record<string, unknown> | undefined): VertexRa
     }
   }
   return result
-}
-
-/** HTTP 429 的响应体配额详情（含 Retry-After 头）。 */
-async function readVertexRateLimit(response: Response, signal: AbortSignal): Promise<VertexRateLimitDetails | undefined> {
-  try {
-    const text = await readProxyText(response, { signal, maxBytes: 64 * 1024, totalTimeoutMs: 5_000 })
-    const raw: unknown = JSON.parse(text)
-    const error = isRecord(raw) && isRecord(raw.error) ? raw.error : undefined
-    const details = parseQuotaDetails(error)
-    if (details !== undefined) return details
-    const header = response.headers.get('retry-after')
-    if (header !== null && /^\d{1,10}$/u.test(header)) return { retryAfterMs: Number(header) * 1000 }
-    return undefined
-  } catch { return undefined }
 }
 
 /** SSE 帧内 error.details 的配额详情。 */

@@ -18,7 +18,8 @@ it('retains the same partial cost from a split SSE receipt through remount and t
   ].map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('')
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(new Response(response, { headers: { 'content-type': 'text/event-stream' } }))
-    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+    // 429 会延迟重试到上限（1 次初发 + 2 次重试）；此处不带 Retry-After，用假时钟快进退避。
+    .mockResolvedValue(new Response(null, { status: 429 }))
   const settings = { enabled: () => true, models: () => [model], project: () => 'fixture-project', location: () => 'global',
     modelSettings: () => ({}), proxySettings: () => ({}), subscribe: () => () => {} }
   const mount = () => {
@@ -38,22 +39,28 @@ it('retains the same partial cost from a split SSE receipt through remount and t
       return usage
     }
     await expect(run()).resolves.toEqual([{ inputTokens: 8, cacheReadTokens: 4, outputTokens: 10, reasoningTokens: 8, totalTokens: 22 }])
-    await expect(run()).rejects.toMatchObject({ code: 'RATE_LIMIT' })
+    vi.useFakeTimers()
+    try {
+      const failing = run()
+      const outcome = failing.then(() => undefined, error => error)
+      await vi.runAllTimersAsync()
+      await expect(failing).rejects.toMatchObject({ code: 'RATE_LIMIT' })
+    } finally { vi.useRealTimers() }
   } finally { live.close() }
 
   const reopened = mount()
   try {
     const snap = reopened.usage.snapshot()
     expect(snap).toMatchObject({ storage: 'persistent', minute: { requests: 0 },
-      today: { requests: 2, reportedRequests: 1, inputTokens: 8, cacheReadTokens: 4, outputTokens: 2, reasoningTokens: 8, totalTokens: 22 } })
+      today: { requests: 4, reportedRequests: 1, inputTokens: 8, cacheReadTokens: 4, outputTokens: 2, reasoningTokens: 8, totalTokens: 22 } })
     const cost = estimateVertexCost({ status: 'ok', currency: 'USD', source: 'cache', fetchedAt: new Date(now()).toISOString(),
       models: { [`${model}|global`]: { inputPerMillion: 1, outputPerMillion: 2, thinkingOutputPerMillion: 3 } } }, snap, 'global')
     // 8 uncached input × 1 + 2 ordinary output × 2 + 8 thoughts × 3. The cache reads and the 429 are unpriced.
     expect(cost.total).toBeCloseTo(36 / 1e6, 9)
-    expect(cost).toMatchObject({ missing: [model], unreportedRequests: 1, unpricedCacheTokens: 4 })
+    expect(cost).toMatchObject({ missing: [model], unreportedRequests: 3, unpricedCacheTokens: 4 })
     const wire = AGY_VERTEX_INVOCATIONS.find(item => item.method === 'usage')!.result
     if (wire.mode !== 'strict') throw new Error('Expected a strict result codec')
     expect(wire.create().parse({ ...snap, cost })).toEqual({ ...snap, cost })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(4)
   } finally { reopened.close() }
 })
