@@ -19,6 +19,61 @@ function deferred<T>() {
 }
 
 const renderers: ReactTestRenderer[] = []
+
+describe('设置体验简化', () => {
+  it('区域预设、自定义与外部重置沿用同一草稿字段', async () => {
+    const service = transport(document({ vertexLocation: 'global' }))
+    const { renderer } = await mount(service.remote)
+    const select = () => fieldInput(renderer, 'vertexLocation-select')
+    expect(select().props.value).toBe('global')
+    await act(async () => { select().props.onChange({ target: { value: '__custom__' } }) })
+    expect(fieldInput(renderer, 'vertexLocation').props.style.display).not.toBe('none')
+    await act(async () => { fieldInput(renderer, 'vertexLocation').props.onChange({ target: { value: 'us-central1' } }) })
+    expect(select().props.value).toBe('__custom__')
+    await act(async () => { button(renderer, '放弃更改').props.onClick() })
+    expect(select().props.value).toBe('global')
+    await act(async () => { select().props.onChange({ target: { value: 'eu' } }) })
+    expect(fieldInput(renderer, 'vertexLocation').props.value).toBe('eu')
+  })
+
+  it('停止序列超限不静默回滚，并在修正后清除错误', async () => {
+    const id = 'vertex-ai-gemini-4-neon'
+    const service = transport(document({ vertexModels: ['gemini-4-neon'] }))
+    const { renderer } = await mount(service.remote)
+    const stop = () => fieldInput(renderer, `model-stop-${id}`)
+    const target = { value: 'a\nb\nc\nd\ne\nf' }
+    await act(async () => { stop().props.onBlur({ target }) })
+    expect(target.value).toBe('a\nb\nc\nd\ne\nf')
+    expect(stop().props['aria-invalid']).toBe(true)
+    expect(renderedText(renderer)).toContain('该更改未保存')
+    await act(async () => { stop().props.onBlur({ target: { value: 'done' } }) })
+    expect(stop().props['aria-invalid']).toBe(false)
+    expect(service.mutate).not.toHaveBeenCalled()
+  })
+
+  it('外部保存的自定义区域展开输入，放弃更改后回到同一状态', async () => {
+    const service = transport(document({ vertexLocation: 'us-central1' }))
+    const { renderer } = await mount(service.remote)
+    const select = () => fieldInput(renderer, 'vertexLocation-select')
+    expect(select().props.value).toBe('__custom__')
+    expect(fieldInput(renderer, 'vertexLocation').props.style.display).not.toBe('none')
+    await act(async () => { select().props.onChange({ target: { value: 'us' } }) })
+    await act(async () => { button(renderer, '放弃更改').props.onClick() })
+    expect(select().props.value).toBe('__custom__')
+    expect(fieldInput(renderer, 'vertexLocation').props.value).toBe('us-central1')
+  })
+
+  it('恢复参数默认会清除停止序列的残留错误', async () => {
+    const id = 'vertex-ai-gemini-4-neon'
+    const service = transport(document({ vertexModels: ['gemini-4-neon'], modelOverrides: { [id]: { temperature: 1 } } }))
+    const { renderer } = await mount(service.remote)
+    await act(async () => { fieldInput(renderer, `model-stop-${id}`).props.onBlur({ target: { value: '1\n2\n3\n4\n5\n6' } }) })
+    expect(renderedText(renderer)).toContain('该更改未保存')
+    await act(async () => { button(renderer, '恢复参数默认').props.onClick() })
+    expect(renderedText(renderer)).not.toContain('该更改未保存')
+  })
+})
+
 afterEach(async () => {
   await act(async () => { for (const renderer of renderers.splice(0)) renderer.unmount() })
   vi.useRealTimers()
@@ -196,7 +251,7 @@ describe('settings card with real React state and effects', () => {
     expect(button(renderer, '应用更改').props.disabled).toBe(true)
     expect(bar.findAllByType('details')).toHaveLength(0)
     await editProxy('http://another-fixture.invalid:7890')
-    await act(async () => { button(renderer, '撤销').props.onClick() })
+    await act(async () => { button(renderer, '放弃更改').props.onClick() })
     expect(fieldInput(renderer, 'proxyUrl').props.value).toBe('')
     expect(globalActions()).toEqual(['应用更改'])
     expect(button(renderer, '应用更改').props.disabled).toBe(true)
@@ -275,7 +330,7 @@ describe('settings card with real React state and effects', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]).toContain('自动清理已退役模型：1 条设置')
     expect(rows[0]).not.toMatch(/AI Studio|Vertex AI|gpt-oss|gemini-4-neon|Private retired alias|Keep Vertex alias/u)
-    await act(async () => { button(renderer, '撤销').props.onClick() })
+    await act(async () => { button(renderer, '放弃更改').props.onClick() })
     await act(async () => { service.notify() })
     expect(button(renderer, '应用更改').props.disabled).toBe(true)
     expect(settingsBar(renderer).findAllByType('details')).toHaveLength(0)
@@ -356,7 +411,7 @@ describe('settings card with real React state and effects', () => {
     const { renderer } = await mount(service.remote, controlWith())
     await act(async () => { modelControl(renderer, 'target', id).props.onChange({ target: { value: 'custom-target' } }) })
     await act(async () => { service.change(document({ vertexEnabled: true, vertexModels: ['gemini-3-pro'], modelOverrides: { [id]: { target: 'server-target' } } }, 2)) })
-    await act(async () => { button(renderer, '撤销').props.onClick() })
+    await act(async () => { button(renderer, '放弃更改').props.onClick() })
     expect(modelControl(renderer, 'target', id).props.value).toBe('server-target')
     expect(button(renderer, '应用更改').props.disabled).toBe(true)
     expect(settingsBar(renderer).findAllByType('details')).toHaveLength(0)
@@ -394,7 +449,7 @@ describe('settings card with real React state and effects', () => {
     service.set(document({ proxyUrl: 'http://other:7890' }, 2))
     await act(async () => { await button(renderer, '应用 1 项更改').props.onClick() })
     expect(fieldInput(renderer, 'proxyUrl').props.value).toBe('http://mine:7890')
-    expect(subtreeText(settingsBar(renderer))).toContain('请核对草稿后重新应用')
+    expect(subtreeText(settingsBar(renderer))).toContain('请核对后重新应用')
     expect(renderedText(renderer)).not.toContain('fixture-private-transport-detail')
     expect(renderedText(renderer)).toContain('已保留你的输入')
     expect(button(renderer, '应用 1 项更改').props.disabled).toBe(false)
@@ -410,7 +465,7 @@ describe('settings card with real React state and effects', () => {
     await act(async () => { fieldInput(renderer, 'vertexProject').props.onChange({ target: { value: 'fixture-draft-project' } }) })
     await act(async () => { await button(renderer, '应用 1 项更改').props.onClick() })
     const bar = settingsBar(renderer)
-    expect(bar.findAllByProps({ role: 'alert' }).some(node => subtreeText(node).includes('请核对设置后重试'))).toBe(true)
+    expect(bar.findAllByProps({ role: 'alert' }).some(node => subtreeText(node).includes('请核对设置后直接重新应用'))).toBe(true)
     expect(subtreeText(bar, true)).not.toMatch(/fixture-private-error-detail|fixture-draft-project/u)
     expect(fieldInput(renderer, 'vertexProject').props.value).toBe('fixture-draft-project')
     expect(button(renderer, '应用 1 项更改').props.disabled).toBe(false)
@@ -507,7 +562,7 @@ describe('settings card with real React state and effects', () => {
     expect(renderedText(renderer)).not.toContain('使用旧密钥的生成请求可能停止')
     expect(renderedText(renderer)).toContain('密钥已保存到宿主凭据存储，无需再应用更改。')
     expect(button(renderer, '应用 1 项更改').props.disabled).toBe(false)
-    await act(async () => { button(renderer, '撤销').props.onClick() })
+    await act(async () => { button(renderer, '放弃更改').props.onClick() })
     expect(modelControl(renderer, 'name', 'aistudio-gemini-3-pro').props.value).toBe('Gemini 3 Pro（长）')
     expect(button(renderer, '应用更改').props.disabled).toBe(true)
     expect(aistudioControl.mock.calls.filter(([method]) => method === 'setKey')).toHaveLength(1)

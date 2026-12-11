@@ -36,16 +36,27 @@ window.__ModuleLoader__.load({
       'adc-file': msg('本机默认 ADC 文件'), gcloud: msg('gcloud ADC'),
     }
     const VERTEX_CONNECTION_FIELDS = ['vertexProject', 'vertexLocation', 'vertexAuthMode', 'vertexServiceAccountKey', 'proxyUrl', 'proxyBypass']
-    /** Live fields owned by this card; ordinary fields stay in the host config editor. */
+    /** Vertex 区域的常用选项；与 src/vertex/location-models.ts 的位置表同口径。 */
+    const VERTEX_LOCATIONS = [
+      { value: '', label: msg('跟随宿主环境（未配置时为 global）') },
+      { value: 'global', label: msg('global（全量模型目录）') },
+      { value: 'us', label: msg('us 多区域（Flash 线与 Gemini 4）') },
+      { value: 'eu', label: msg('eu 多区域（Flash 线与 Gemini 4）') },
+      { value: '__custom__', label: msg('自定义区域（如 us-central1）') },
+    ]
+    /**
+     * Live fields owned by this card; ordinary fields stay in the host config editor.
+     * `advanced: true` 的字段收进「高级设置」折叠区，不占用主流程空间。
+     */
     const FIELDS = [
       { key: 'aistudioEnabled', group: 'aistudio', checkbox: true, label: msg('使用 AI Studio'), hint: msg('启用并保存后，可在对话的模型选择器中使用已勾选的 AI Studio 模型。') },
-      { key: 'aistudioCredentialRef', group: 'aistudio', label: msg('AI Studio 凭据引用名'), placeholder: 'AISTUDIO_API_KEY', hint: msg('宿主用于查找 API key 的名称，可沿用 AISTUDIO_API_KEY。') },
+      { key: 'aistudioCredentialRef', group: 'aistudio', advanced: true, label: msg('AI Studio 凭据引用名'), placeholder: 'AISTUDIO_API_KEY', hint: msg('宿主用于查找 API key 的名称，可沿用 AISTUDIO_API_KEY。') },
       { key: 'vertexEnabled', group: 'vertex', checkbox: true, label: msg('使用 Vertex AI'), hint: msg('启用并保存后，可在对话的模型选择器中使用已勾选的 Vertex AI 模型。') },
       { key: 'vertexProject', group: 'vertex', label: msg('Google Cloud 项目'), placeholder: 'example-project' },
-      { key: 'vertexLocation', group: 'vertex', label: msg('Vertex AI 区域'), placeholder: 'global' },
+      { key: 'vertexLocation', group: 'vertex', location: true, label: msg('Vertex AI 区域') },
       { key: 'vertexAuthMode', group: 'vertex', label: msg('凭据来源'), options: VERTEX_AUTH_MODES },
       { key: 'vertexModels', group: 'vertex', lines: true, hidden: true, label: msg('Vertex AI 模型列表') },
-      { key: 'vertexServiceAccountKey', group: 'vertex', label: msg('服务账号密钥文件路径'), placeholder: '%APPDATA%\\gcloud\\vertex-runner.json', hint: msg('输入 DSH 宿主上的 JSON 文件绝对路径。Windows 支持 %APPDATA%。') },
+      { key: 'vertexServiceAccountKey', group: 'vertex', advanced: true, label: msg('服务账号密钥文件路径'), placeholder: '%APPDATA%\\gcloud\\vertex-runner.json', hint: msg('输入 DSH 宿主上的 JSON 文件绝对路径。Windows 支持 %APPDATA%。') },
       { key: 'proxyUrl', group: 'network', label: msg('出网代理'), placeholder: 'http://127.0.0.1:7890', hint: msg('留空继承宿主代理环境。') },
     ]
 
@@ -305,6 +316,53 @@ window.__ModuleLoader__.load({
         }, ...(field.options ?? []).map((option) => h('option', { key: option.value, value: option.value, style: { color: 'CanvasText', backgroundColor: 'Canvas' } }, t(option.label)))),
         field.hint ? h('small', { id: inputId + '-hint', className: 'agy-field-hint' }, t(field.hint)) : null)
     }
+    /**
+     * 区域字段：常用区域走下拉，选「自定义」才出现文本框。草稿存的仍是最终值；
+     * 已保存的非空自定义值首次展示时直接落到自定义输入。
+     */
+    function LocationField({ field, value, disabled, onChange }) {
+      const preset = VERTEX_LOCATIONS.some((option) => option.value !== '__custom__' && option.value === value)
+      const [custom, setCustom] = React.useState(!preset && Boolean(value))
+      // 非预设值（含外部写入）必须展开自定义输入；精确预设或清空时才收起。
+      React.useEffect(() => {
+        const exact = VERTEX_LOCATIONS.some((option) => option.value !== '__custom__' && option.value === value)
+        setCustom(!exact && Boolean((value ?? '').trim()))
+      }, [value])
+      const inputId = 'agy-setting-' + (React.useId?.() ?? field.key) + '-' + field.key
+      const selectId = inputId + '-select'
+      return h('div', { style: { display: 'grid', gap: '4px', minWidth: 0 } },
+        h('label', { htmlFor: selectId, style: { fontSize: '12.5px', fontWeight: 550 } }, t(field.label)),
+        h('select', {
+          id: selectId, name: field.key + '-select', disabled,
+          value: custom ? '__custom__' : (preset ? value : ''),
+          'aria-describedby': inputId + '-hint',
+          style: { ...ACTION, cursor: disabled ? 'not-allowed' : 'pointer', width: '100%', minHeight: '32px', boxSizing: 'border-box', background: 'transparent', colorScheme: 'inherit', opacity: disabled ? .55 : 1 },
+          onChange: (event) => {
+            const next = event.target.value
+            if (next === '__custom__') { setCustom(true); return }
+            setCustom(false)
+            onChange(next)
+          },
+        }, ...VERTEX_LOCATIONS.map((option) => h('option', { key: option.value || 'auto', value: option.value, style: { color: 'CanvasText', backgroundColor: 'Canvas' } }, t(option.label)))),
+        // 始终挂载以保留字段名：选常用项时仅视觉隐藏，写值仍走草稿同一路径。
+        h('input', {
+          id: inputId, name: field.key, type: 'text', disabled, 'aria-label': t('自定义 Vertex AI 区域'),
+          value: value ?? '', placeholder: 'us-central1',
+          'aria-describedby': inputId + '-hint', 'aria-hidden': custom ? undefined : true,
+          style: { ...ACTION, display: custom ? undefined : 'none', cursor: disabled ? 'not-allowed' : 'text', width: '100%', minHeight: '32px', boxSizing: 'border-box', background: 'transparent', opacity: disabled ? .55 : 1 },
+          onChange: (event) => onChange(event.target.value),
+        }),
+        h('small', { id: inputId + '-hint', className: 'agy-field-hint' }, t('项目与区域留空时读取宿主环境；单区域仅提供 Gemini 2.5 线模型。')))
+    }
+    /** 「高级设置」折叠区：按组收集 advanced 字段；无该组字段且 children 为空时不渲染。 */
+    function AdvancedFields({ title, open, children }) {
+      const [expanded, setExpanded] = React.useState(open === true)
+      if (!children) return null
+      return h('details', { open: expanded ? true : undefined, onToggle: (event) => setExpanded(event.currentTarget.open),
+        style: { border: '1px solid color-mix(in srgb, currentColor 12%, transparent)', borderRadius: '10px', padding: '8px 12px' } },
+        h('summary', { style: { ...SUMMARY, fontSize: '12.5px', fontWeight: 550 } }, h('span', null, t(title ?? '高级设置（通常无需修改）'))),
+        h('div', { style: { display: 'grid', gap: '10px', paddingTop: '8px' } }, children))
+    }
     function SettingsFields({ fields, draft, dirtyKeys, conflicts, disabled, editField }) {
       const numericGrid = fields.length > 1 && fields.every((field) => field.numeric)
       return h('div', { style: { display: 'grid', gap: '10px', gridTemplateColumns: numericGrid ? 'repeat(auto-fit, minmax(180px, 1fr))' : undefined } }, ...fields.map((field) => {
@@ -319,6 +377,7 @@ window.__ModuleLoader__.load({
         return field.checkbox
           ? h(SwitchField, { key: field.key, field, checked: draft[field.key], disabled, onChange })
           : field.options ? h(SelectField, { key: field.key, field, value: draft[field.key], disabled, onChange })
+            : field.location ? h(LocationField, { key: field.key, field, value: draft[field.key], disabled, onChange })
             : h(TextField, { key: field.key, field, value: draft[field.key], disabled, invalid: dirtyKeys.includes(field.key) && field.numeric && !Number.isSafeInteger(draft[field.key]), onChange })
       }))
     }
@@ -336,21 +395,36 @@ window.__ModuleLoader__.load({
     }
     function GeminiNumberField({ name, value, min, max, step, disabled, placeholder, inputStyle, onEdit, 'aria-label': ariaLabel }) {
       const [text, setText] = React.useState(value === undefined ? '' : String(value))
+      const [error, setError] = React.useState('')
       const editing = React.useRef(false)
+      const inputId = 'agy-number-' + name
       React.useEffect(() => {
-        if (!editing.current) setText(value === undefined ? '' : String(value))
+        if (!editing.current) { setText(value === undefined ? '' : String(value)); setError('') }
       }, [value])
-      return h('input', { name, type: 'number', min, max, step, disabled, value: text, placeholder, style: inputStyle, 'aria-label': ariaLabel,
+      return h(React.Fragment ?? 'div', null,
+        h('input', { name, type: 'number', min, max, step, disabled, value: text, placeholder, style: inputStyle, 'aria-label': ariaLabel,
+          'aria-invalid': Boolean(error), 'aria-describedby': error ? inputId + '-error' : undefined,
         onFocus: () => { editing.current = true },
         onChange: (event) => {
           const next = event.target.value
           setText(next)
-          if (event.target.validity?.badInput) return
+          if (event.target.validity?.badInput) {
+            setError(step === 'any' ? msg('请输入 {min}–{max} 范围内的数字；无效值不会保存。') : msg('请输入 {min}–{max} 范围内的整数；无效值不会保存。'))
+            return
+          }
           const number = next === '' ? undefined : Number(next)
-          if (number === undefined || (Number.isFinite(number) && (step === 'any' || Number.isInteger(number)) && number >= min && number <= max)) onEdit(number)
+          if (number === undefined || (Number.isFinite(number) && (step === 'any' || Number.isInteger(number)) && number >= min && number <= max)) {
+            setError('')
+            onEdit(number)
+          } else setError(step === 'any' ? msg('请输入 {min}–{max} 范围内的数字；无效值不会保存。') : msg('请输入 {min}–{max} 范围内的整数；无效值不会保存。'))
         },
-        onBlur: () => { editing.current = false; setText(value === undefined ? '' : String(value)) },
-      })
+        onBlur: () => { editing.current = false },
+        }),
+        error ? h('div', null,
+          h('p', { id: inputId + '-error', role: 'alert', className: 'agy-model-warning', style: { margin: 0 } }, t(error, { min, max })),
+          h('button', { type: 'button', disabled, style: ACTION, onClick: () => {
+            setText(value === undefined ? '' : String(value)); setError('')
+          } }, t('恢复有效值'))) : null)
     }
 
     const EFFORT_LABELS = { minimal: msg('极低'), low: msg('低'), medium: msg('中'), high: msg('高'), xhigh: msg('超高') }
@@ -410,9 +484,26 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'agy-param-group' }, h('p', { className: 'agy-group-title' }, title), ...[].concat(children).filter(Boolean))
     }
 
+    /** 步骤引导：done/current/todo 三态，帮助首次使用串起跨区块的保存流程。 */
+    function StepGuide({ items }) {
+      const icon = { done: '✓', current: '→', todo: '·' }
+      return h('ol', { className: 'agy-steps', 'aria-label': t('配置步骤'), style: { margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: '4px' } },
+        ...items.map((item) => h('li', { key: item.label, 'aria-current': item.state === 'current' ? 'step' : undefined,
+          style: { display: 'flex', gap: '8px', alignItems: 'baseline', fontSize: '12.5px',
+            color: item.state === 'done' ? 'var(--agy-text-secondary)' : 'inherit',
+            fontWeight: item.state === 'current' ? 600 : 400 } },
+          h('span', { 'aria-hidden': true, style: { width: '14px', flex: '0 0 auto', textAlign: 'center',
+            color: item.state === 'done' ? '#22c55e' : item.state === 'current' ? '#3b82f6' : 'inherit', opacity: item.state === 'todo' ? .5 : 1 } }, icon[item.state] ?? '·'),
+          h('span', { style: { opacity: item.state === 'todo' ? .65 : 1 } }, t(item.label)))))
+    }
+
     function GeminiModelParams({ row, override, disabled, onEdit, inputId, inputStyle, labelStyle }) {
       const caps = geminiRowCapabilities(row, override)
-      const patch = (next) => onEdit(row.id, next)
+      const [stopError, setStopError] = React.useState('')
+      const stopRef = React.useRef(null)
+      // 任何参数编辑（含恢复默认）与外部重置都清除残留的校验提示。
+      const patch = (next) => { setStopError(''); onEdit(row.id, next) }
+      React.useEffect(() => setStopError(''), [JSON.stringify(override.stop ?? [])])
       const numberInput = (key, label, min, max, step, placeholder) => h(GeminiNumberField, {
         name: `model-${key}-${row.id}`, min, max, step, disabled, value: override[key], 'aria-label': label,
         placeholder: placeholder ?? t('自定义数值'), inputStyle, onEdit: (number) => patch({ [key]: number }) })
@@ -443,16 +534,25 @@ window.__ModuleLoader__.load({
         caps.temperature ? h(ParamGroup, { title: t('默认温度') },
           h('div', { className: 'agy-param-custom' }, numberInput('temperature', t('默认温度'), 0, 2, 'any', t('跟随官方')))) : null,
         h(ParamGroup, { title: t('默认停止序列（每行一条，最多 5 条）') },
-          h('textarea', { key: JSON.stringify(override.stop ?? []), name: `model-stop-${row.id}`, disabled, style: inputStyle,
+          h('textarea', { ref: stopRef, key: JSON.stringify(override.stop ?? []), name: `model-stop-${row.id}`, disabled, style: inputStyle,
             'aria-label': t('默认停止序列（每行一条，最多 5 条）'), rows: 2, defaultValue: override.stop?.join('\n') ?? '',
+            'aria-invalid': Boolean(stopError), 'aria-describedby': stopError ? inputId + '-stop-error' : undefined,
             onBlur: (event) => {
               const stop = event.target.value.split(/\r?\n/).filter(value => value.trim())
               if (stop.length > 5 || stop.some(value => value.length > 256)) {
-                event.target.value = override.stop?.join('\n') ?? ''
+                setStopError(msg('停止序列最多 5 条、每条不超过 256 字符；该更改未保存。'))
                 return
               }
+              setStopError('')
               patch({ stop })
-            } })),
+            } }),
+          stopError ? h('div', { style: { display: 'grid', gap: '6px', justifyItems: 'start' } },
+            h('p', { id: inputId + '-stop-error', role: 'alert', className: 'agy-model-warning', style: { margin: 0 } }, t(stopError)),
+            h('button', { type: 'button', disabled, style: { ...ACTION, minHeight: '26px' }, onClick: (event) => {
+              const input = stopRef.current
+              if (input?.tagName === 'TEXTAREA') input.value = override.stop?.join('\n') ?? ''
+              setStopError('')
+            } }, t('恢复为已保存值'))) : null),
         h('button', { type: 'button', disabled: disabled || !customized, onClick: () => patch({ contextWindow: undefined, maxTokens: undefined,
           temperature: undefined, reasoningEffort: undefined, stop: undefined }), style: { ...ACTION, justifySelf: 'start' } }, t('恢复参数默认')))
     }
@@ -504,10 +604,13 @@ window.__ModuleLoader__.load({
                 h('label', { htmlFor: inputId + '-name', style: labelStyle }, t('显示名')),
                 h('input', { id: inputId + '-name', name: 'model-name-' + row.id, type: 'text', disabled, value: override.name ?? '',
                   placeholder: row.name, onChange: (event) => onEdit(row.id, { name: event.target.value }), style: inputStyle })),
-              h('div', { style: { display: 'grid', gap: '4px', minWidth: 0 } },
-                h('label', { htmlFor: inputId + '-target', style: labelStyle }, t('官方模型 ID')),
-                h('input', { id: inputId + '-target', name: 'model-target-' + row.id, type: 'text', disabled, value: override.target ?? '',
-                  placeholder: t('留空自动路由'), onChange: (event) => onEdit(row.id, { target: event.target.value }), style: inputStyle })))),
+              h('details', { className: 'agy-advanced', style: { alignSelf: 'start' } },
+                h('summary', { style: { fontSize: '12.5px', cursor: 'pointer', color: 'var(--agy-text-secondary)' } }, t('高级：官方模型 ID 映射')),
+                h('div', { style: { display: 'grid', gap: '4px', minWidth: 0, marginTop: '6px' } },
+                  h('label', { htmlFor: inputId + '-target', style: labelStyle }, t('官方模型 ID')),
+                  h('input', { id: inputId + '-target', name: 'model-target-' + row.id, type: 'text', disabled, value: override.target ?? '',
+                    placeholder: t('留空自动路由'), onChange: (event) => onEdit(row.id, { target: event.target.value }), style: inputStyle }),
+                  h('small', { className: 'agy-field-hint' }, t('仅当需要固定到某个上游型号时填写。')))))),
           gemini ? h(GeminiModelParams, { row, override, disabled, onEdit, inputId, inputStyle, labelStyle }) : null,
           h('div', { className: 'agy-model-facts' },
             h('span', null, t('模型 ID'), ' ', h('code', null, publicId)),
@@ -1594,7 +1697,7 @@ window.__ModuleLoader__.load({
           if (!alive.current) return
           const conflict = cause?.code === 'settings/conflict' || cause?.code === 'SETTINGS_CONFLICT'
             || /revision conflict|changed since it was read/i.test(cause?.message ?? '')
-          setStatus({ kind: 'error', text: conflict ? msg('设置已在其他位置更新。请核对草稿后重新应用。') : msg('未能确认更改已应用。请核对设置后重试。') })
+          setStatus({ kind: 'error', text: conflict ? msg('设置已在其他位置更新。草稿已保留，请核对后重新应用。') : msg('未能确认更改已应用；草稿已保留，请核对设置后直接重新应用。') })
           // 修订号冲突时同步新基线，仍保留本地草稿，供用户检查后再次保存。
           await reload(true)
         } finally {
@@ -1648,10 +1751,11 @@ window.__ModuleLoader__.load({
         setDraft(draftRef.current)
         setDirtyKeys([])
         setConflicts([])
-        setStatus({ kind: 'ok', text: msg('已撤销未保存修改。') })
+        setStatus({ kind: 'ok', text: msg('已放弃未保存更改。') })
       }
 
-      const fieldsFor = (group) => FIELDS.filter((field) => field.group === group && !field.hidden)
+      const fieldsFor = (group) => FIELDS.filter((field) => field.group === group && !field.hidden && !field.advanced)
+      const advancedFor = (group) => FIELDS.filter((field) => field.group === group && !field.hidden && field.advanced)
       const fieldProps = { draft, dirtyKeys, conflicts, disabled: editingDisabled, editField }
        const tabsId = React.useId()
        const pages = [['aistudio', t('AI Studio')], ['vertex', 'Vertex AI'], ['antigravity', 'Antigravity ACP']]
@@ -1685,7 +1789,34 @@ window.__ModuleLoader__.load({
       const routeStatus = dirtyKeys.includes(enabledField) ? (draft[enabledField] ? msg('待保存启用') : msg('待保存关闭'))
         : !settingsReady ? msg('路由状态未知') : !draft[enabledField] ? msg('已关闭')
         : registered == null ? msg('路由状态未知') : routeRegistered ? msg('已注册') : msg('路由未注册')
+      const routeReason = settingsPage === 'aistudio' && routeStatus === '路由未注册'
+        ? !props.aistudioControl ? msg('AI Studio 组件未提供控制服务，请确认 Host 与 Client 版本一致。')
+          : aistudioKeyStatus?.status === 'ok' && !aistudioKeyStatus.configured ? msg('已开启但尚未保存 API key，保存密钥后路由才会注册。')
+            : aistudioKeyStatus?.status === 'ok' && aistudioKeyStatus.configured ? msg('凭据已配置但路由未注册，请检查 google-one-aistudio 组件是否启用。')
+              : aistudioKeyStatus === undefined ? msg('正在读取凭据状态…')
+                : msg('无法读取凭据状态，可先重查凭据。')
+        : null
       const modeColor = routeStatus === '已注册' ? '#22c55e' : routeStatus === '路由未注册' ? '#ef4444' : '#8993a0'
+      const keyConfigured = aistudioKeyStatus?.status === 'ok' && aistudioKeyStatus.configured
+      const aistudioSteps = [
+        { label: msg('保存 Gemini API key（立即生效）'), state: keyConfigured ? 'done' : aistudioKeyStatus === undefined ? 'todo' : 'current' },
+        { label: msg('开启「使用 AI Studio」'), state: !keyConfigured ? 'todo' : baseline.current.aistudioEnabled ? 'done' : 'current' },
+        { label: msg('读取模型目录并勾选需要的模型'), state: !keyConfigured ? 'todo' : aistudioCatalog?.scope === scope ? 'done' : 'current' },
+        { label: msg('顶部「应用更改」使选择生效'), state: registered?.includes('aistudio') ? 'done' : aistudioCatalog?.scope === scope ? 'current' : 'todo' },
+      ]
+      const showAistudioSteps = registered != null && !registered.includes('aistudio') && aistudioKeyStatus !== undefined
+      const vertexSteps = vertexSetupSteps()
+      const showVertexSteps = vertexSteps.some(step => step.state !== 'done')
+      function vertexSetupSteps() {
+        const enabled = baseline.current.vertexEnabled === true
+        const hasModels = vertexModelLines(draftRef.current.vertexModels).length > 0
+        const applied = enabled && hasModels && !dirty.current.has('vertexModels') && !dirty.current.has(OVERRIDES_KEY)
+        return [
+          { label: msg('开启「使用 Vertex AI」并应用更改'), state: enabled ? 'done' : 'current' },
+          { label: msg('检查凭据并拉取发布商目录'), state: !enabled ? 'todo' : hasModels ? 'done' : 'current' },
+          { label: msg('勾选模型后，顶部「应用更改」使选择生效'), state: applied ? 'done' : hasModels ? 'current' : 'todo' },
+        ]
+      }
 
       return h('div', { className: 'antigravity-settings-card', style: { padding: '6px 2px 24px', display: 'flex', flexDirection: 'column', gap: '14px', maxWidth: '760px', margin: '0 auto', boxSizing: 'border-box', lineHeight: 1.5 } },
         h('header', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' } },
@@ -1693,12 +1824,15 @@ window.__ModuleLoader__.load({
             h('h2', { style: { margin: 0, fontSize: '20px', fontWeight: 700, lineHeight: 1.2, letterSpacing: '-.02em' } }, 'Google One'),
             settingsPage === 'antigravity' ? null : h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '12px', opacity: .68 } },
               h(StatusDot, { color: modeColor }),
-              h('span', { role: 'status' }, pages.find(([id]) => id === settingsPage)[1] + ' · ' + t(routeStatus === '已注册' ? '已注册（选择器可列出模型，不代表已验证实际推理）' : routeStatus))))),
+              h('span', { role: 'status' }, pages.find(([id]) => id === settingsPage)[1] + ' · ' + t(routeStatus === '已注册' ? '已注册（选择器可列出模型，不代表已验证实际推理）' : routeStatus))),
+            routeReason ? h('small', { className: 'agy-field-hint', style: { marginTop: '2px' } }, t(routeReason)) : null)),
         h('div', { role: 'region', className: 'agy-save-region', 'aria-label': t('设置保存操作'), style: { position: 'sticky', top: 0, zIndex: 20, flexShrink: 0, margin: '-6px -6px 0', padding: '6px 0', display: saveVisible && settingsPage !== 'antigravity' ? 'grid' : 'none', gap: '6px', background: 'var(--dsh-surface, Canvas)' } },
           h('div', { style: { display: 'grid', gap: '6px', padding: '10px 14px', borderRadius: '12px', backdropFilter: 'blur(12px)', border: count ? '1px solid rgba(59,130,246,.35)' : '1px solid var(--agy-line)', background: count ? 'rgba(59,130,246,.12)' : 'color-mix(in srgb, currentColor 6%, transparent)' } },
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
             h('button', { type: 'button', onClick: save, disabled: editingDisabled || count === 0, 'aria-describedby': connectionRisk ? `agy-draft-risk-${tabsId}` : undefined, style: { ...PRIMARY, minHeight: '30px', padding: '4px 12px' } }, t(saving ? '应用中…' : count === 0 ? '应用更改' : count === 1 ? '应用 1 项更改' : '应用 {count} 项更改', { count })),
-            count ? h('button', { type: 'button', disabled: loading || saving, onClick: discardDraft, style: { ...ACTION, minHeight: '30px', padding: '4px 10px' } }, t('撤销')) : null,
+            count ? h('button', { type: 'button', disabled: loading || saving, onClick: () => {
+              discardDraft()
+            }, style: { ...ACTION, minHeight: '30px', padding: '4px 10px' } }, t('放弃更改')) : null,
             h('span', { role: 'status', 'aria-live': 'polite', style: { fontSize: '12px', opacity: .72 } }, [count ? t('{count} 项未保存', { count }) : '', loading ? t('正在读取…') : readonly ? t('只读设置') : ''].filter(Boolean).join(' · ')),
             h('button', { type: 'button', title: t('重新读取配置并保留草稿'), disabled: loading || saving, onClick: () => reload(), style: { ...ACTION, minHeight: '30px', padding: '4px 9px', borderColor: 'transparent', background: 'transparent', opacity: .72, marginLeft: 'auto' } }, t(loading ? '刷新中…' : '刷新'))),
           connectionRisk ? h('p', { id: `agy-draft-risk-${tabsId}`, className: 'agy-model-warning' }, t('应用后，旧连接上正在生成的请求可能停止。')) : null,
@@ -1712,11 +1846,14 @@ window.__ModuleLoader__.load({
          h('div', { role: 'tablist', 'aria-label': t('设置分页'), className: 'agy-tabs' }, ...pages.map(pageButton)),
 
          h('div', pageProps('aistudio'),
+          showAistudioSteps ? h('div', { style: { ...PANEL, background: 'rgba(59,130,246,.08)' } }, h(StepGuide, { items: aistudioSteps })) : null,
           h('section', { 'aria-label': t('AI Studio') },
             h(SectionHeading, { title: t('AI Studio') }),
             h('div', { style: PANEL },
               h(SettingsFields, { ...fieldProps, fields: fieldsFor('aistudio') }),
-              h('p', { className: 'agy-field-hint' }, t('AI Studio key 走你自己的 GCP 计费，与 agy 订阅额度无关。')))),
+              h('p', { className: 'agy-field-hint' }, t('AI Studio key 走你自己的 GCP 计费，与 agy 订阅额度无关。')),
+              h(AdvancedFields, null,
+                h(SettingsFields, { ...fieldProps, fields: advancedFor('aistudio') })))),
           h('section', { 'aria-label': t('API key') },
             h(SectionHeading, { title: t('API key'), description: t('密钥单独写入宿主凭据库，不属于设置草稿。已有密钥可直接读取模型目录。'),
               action: h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener noreferrer', style: ACTION }, t('管理 API key')) }),
@@ -1728,8 +1865,10 @@ window.__ModuleLoader__.load({
               action: h('button', { type: 'button', 'aria-label': t('刷新 AI Studio 模型目录'), 'aria-busy': aistudioModelBusy || undefined, style: ACTION, disabled: !settingsReady || aistudioModelBusy || writingKey || studioScopeDirty || !props.aistudioControl || (aistudioKeyStatus?.status === 'ok' && !aistudioKeyStatus.configured), onClick: () => pullAistudioModels(true) }, t(aistudioModelBusy ? '正在刷新…' : '读取目录')) }),
             studioScopeDirty ? h('p', { role: 'status' }, t('请先应用连接更改，再拉取模型。'))
               : aistudioModelMessage ? h('p', { role: 'status', className: 'agy-field-hint' }, t(aistudioModelMessage),
-                aistudioCatalog?.scope === scope ? ' ' + t('仍显示上次读取的目录。') : null)
-              : aistudioCatalog?.scope === scope ? h('p', { role: 'status', className: 'agy-field-hint' }, t('已从当前凭据读取 {count} 个模型。', { count: aistudioModels.length })) : null,
+                aistudioCatalog?.scope === scope ? ' ' + t('仍显示上次读取的目录。') : null,
+                ' ', t('若需代理才能访问 Google，请展开页面底部的共享网络设置。'))
+              : aistudioCatalog?.scope === scope ? h('p', { role: 'status', className: 'agy-field-hint' }, t('已从当前凭据读取 {count} 个模型。', { count: aistudioModels.length }))
+              : keyConfigured === false && aistudioKeyStatus?.status === 'ok' ? h('p', { role: 'status', className: 'agy-field-hint' }, t('先在上方保存 API key，再读取目录。')) : null,
             h(ModelOverrideList, { rows: aistudioRows, overrides: draft[OVERRIDES_KEY], disabled: editingDisabled, onEdit: editOverride, onRemove: removeModel, showEffort: false,
               emptyHint: aistudioCatalog?.scope === scope ? msg('当前目录没有可显示的聊天模型。') : msg('配置凭据后可读取模型目录。'), hiddenWarning: '全部隐藏后，AI Studio 将从模型选择器消失。' })),
           h(UsageDisclosure, { active: settingsPage === 'aistudio', scopeDirty: studioScopeDirty, label: t('查看 AI Studio 用量') },
@@ -1738,19 +1877,23 @@ window.__ModuleLoader__.load({
          h('div', pageProps('vertex'),
           vertexEnabled && vertexPageReady ? vertexUsageBlocked
             ? h('p', { role: 'status', className: 'agy-field-hint', style: { margin: 0 } }, t('应用连接更改后可读取用量。')) : vertexUsagePanel : null,
+          showVertexSteps ? h('div', { style: { ...PANEL, background: 'rgba(59,130,246,.08)' } }, h(StepGuide, { items: vertexSteps })) : null,
           h('section', { 'aria-label': t('Vertex AI 连接') },
-            h(SectionHeading, { title: t('Vertex AI 连接'), description: !vertexEnabled && view ? t('选择凭据来源，确认项目和区域，启用并应用更改后再拉取模型。') : undefined,
+            h(SectionHeading, { title: t('Vertex AI 连接'), description: showVertexSteps && view ? t('通常只需确认凭据来源与项目，其余字段可保持默认。') : undefined,
               action: settingsPage === 'vertex' ? h('a', { href: 'https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/gcp-auth', target: '_blank', rel: 'noopener noreferrer', style: ACTION }, t('配置 ADC')) : null }),
-              h('div', { style: PANEL }, h(SettingsFields, { ...fieldProps, fields: fieldsFor('vertex').filter(field => field.key !== 'vertexServiceAccountKey' || draft.vertexAuthMode === 'service-account') }),
+              h('div', { style: PANEL }, h(SettingsFields, { ...fieldProps, fields: fieldsFor('vertex') }),
                 h('p', { className: 'agy-field-hint', style: { margin: '8px 0 0' } }, t('项目和区域留空时，优先读取 GOOGLE_CLOUD_*，其次读取 VERTEXAI_*；区域未设置时使用 global。')),
                 settingsReady && settingsPage === 'vertex' ? h(VertexAuthStatus, { key: vertexConnectionKey + vertexScopeDirty,
-                  readAuth: props.readVertexAuth, scopeDirty: vertexScopeDirty }) : null)),
+                  readAuth: props.readVertexAuth, scopeDirty: vertexScopeDirty }) : null,
+                draft.vertexAuthMode === 'service-account' ? h(AdvancedFields, { open: true },
+                  h(SettingsFields, { ...fieldProps, fields: advancedFor('vertex') })) : null)),
           h('section', { 'aria-label': t('Vertex AI 模型') },
             settingsPage === 'vertex' ? h(VertexCatalogAction, { key: `${vertexUsageKey}:${vertexScopeDirty}`, readModels: props.readVertexModels,
               scope: savedVertexScope, scopeDirty: vertexScopeDirty, disabled: editingDisabled, mergeModels: mergeVertexModels }) : null,
             h(ModelOverrideList, { rows: vertexModelRows(draft.vertexModels), overrides: draft[OVERRIDES_KEY], disabled: editingDisabled, onEdit: editOverride, onRemove: removeModel, showEffort: false,
               emptyHint: msg('配置并启用连接后，拉取模型加入草稿，再应用更改。'), hiddenWarning: '全部隐藏后，Vertex AI 将从模型选择器消失。' }),
-            h(VertexModelAdder, { disabled: editingDisabled, existing: vertexModelLines(draft.vertexModels), onAdd: addVertexModel })),
+            h(AdvancedFields, { title: msg('手动添加模型 ID') },
+              h(VertexModelAdder, { disabled: editingDisabled, existing: vertexModelLines(draft.vertexModels), onAdd: addVertexModel }))),
           !vertexEnabled && vertexPageReady ? h('div', { className: 'agy-vertex-history' },
             vertexUsageBlocked ? h('p', { role: 'status', className: 'agy-field-hint' }, t('应用连接更改后可读取用量。'))
               : h(UsageDisclosure, { key: vertexUsageKey, active: true, label: t('查看本机历史用量') }, vertexUsagePanel),

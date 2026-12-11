@@ -18,6 +18,8 @@ node <目标Profile>/node_modules/dsh-google-one/scripts/migrate-profile.mjs "<�
 
 ## 配置清单
 
+设置页的区域可选择继承宿主、global、us、eu，其他区域选择「自定义区域」后输入；仍保存原有 `vertexLocation` 字符串。AI Studio 凭据引用名、手动模型 ID 和模型映射默认折叠，已有值保持不变。服务账号文件模式会展开路径配置，路径仍属于 DSH 宿主而非浏览器设备。
+
 | 字段 | 默认值 | 作用与限制 |
 |---|---|---|
 | `modelOverrides` | `{}` | 按模型 ID 设置：`enabled` 决定是否出现在选择器，不填则使用所在路由的默认规则；`effort` 是默认思考档位，`name` 覆盖显示名，`target` 指定上游模型 ID；`contextWindow` / `maxTokens` / `temperature` / `stop` / `reasoningEffort` 是标准 Gemini 请求的逐模型默认值。`reasoningEffort` 按映射型号发送：2.5 线映射为整数 `thinkingBudget`，3.x 及以后发送 `thinkingLevel`，未设置时不带思考字段。只作用于目录已有条目。AI Studio 与 Vertex AI 默认只开 Gemini 4 系，其余默认关可显式设为 `true`；已过官方下线日的 Antigravity 家族从设置列表移除，残留键随保存清理。 |

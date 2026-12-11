@@ -8,9 +8,11 @@
 
 ## 安装与更新
 
+设置页首次配置提供步骤提示；API key 单独立即保存，模型、连接与开关仍由顶部「应用更改」提交。放弃更改不删除已保存的密钥。停止序列超限会保留输入并提示错误，不会静默回滚。
+
 ### npm 包
 
-0.3.1 包含 Google One 设置页里的三个页签、Colab 工具和 Antigravity 子代理，以及本机用量账本、改版的模型列表和实测补齐的模型参数。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.3.1` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.3.1)
+0.3.2 在 0.3.1 基础上改进设置页体验：区域选择器、高级字段折叠、首次配置引导与表单校验提示。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.3.2` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.3.2)
 
 更新时请通过目标插件管理器或目标 CLI 只更新本包，可用 `plugin --help` 查看对应入口。
 
@@ -19,7 +21,7 @@
 从本版源码执行 `npm ci --ignore-scripts`、`npm run check` 和 `npm pack`。安装刚生成的 tarball，或在插件管理器中选择已取得的同版文件。[构建与清单验证](development.md#构建与本地打包)
 
 ```console
-dsh plugin --profile web add ./dsh-google-one-0.3.1.tgz
+dsh plugin --profile web add ./dsh-google-one-0.3.2.tgz
 ```
 
 示例使用公共 CLI 的 `web` Profile，文件名以实际打包结果为准。仓库的发布工作流将发布包上传到 npm。
