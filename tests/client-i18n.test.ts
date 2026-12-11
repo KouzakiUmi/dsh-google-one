@@ -33,7 +33,13 @@ describe('client i18n', () => {
   const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort()
 
   it('每条中文界面文案都有英文翻译（console 日志除外）', () => {
-    const missing = literals(source.slice(source.indexOf('/* @include'))).filter((text) => !(text in EN_MESSAGES) && !text.startsWith('[dsh-bundle'))
+    // Include markers are removed by the bundle step. Scanning from a missing marker (-1)
+    // used to check only the last character and let untranslated controls pass silently.
+    const body = source.indexOf('const VERTEX_MODEL_PREFIX')
+    expect(body).toBeGreaterThan(source.indexOf('function t('))
+    const copy = literals(source.slice(body))
+    expect(copy).toContain('共享网络设置')
+    const missing = copy.filter((text) => !(text in EN_MESSAGES) && !text.startsWith('[dsh-google-one]'))
     expect(missing).toEqual([])
   })
 
@@ -42,13 +48,13 @@ describe('client i18n', () => {
   })
 
   it('中文环境与无语言信息时原样输出，英文环境翻译并代入参数，未登记文本透传', () => {
-    expect(kernel().t('保存')).toBe('保存')
-    expect(kernel({ language: 'zh-TW' }).t('保存')).toBe('保存')
+    expect(kernel().t('应用更改')).toBe('应用更改')
+    expect(kernel({ language: 'zh-TW' }).t('应用更改')).toBe('应用更改')
     const en = kernel({ language: 'en-US' })
-    expect(en.t('保存')).toBe('Save')
-    expect(en.t('{count} 项', { count: 3 })).toBe('3 items')
+    expect(en.t('应用更改')).toBe('Apply changes')
+    expect(en.t('应用 {count} 项更改', { count: 3 })).toBe('Apply 3 changes')
     expect(en.t('字典里没有的 Host 文本')).toBe('字典里没有的 Host 文本')
-    expect(kernel({ language: 'zh-CN' }).t('{count} 项', { count: 3 })).toBe('3 项')
-    expect(kernel({ language: 'en-US' }, { documentElement: { lang: 'zh-CN' } }).t('保存')).toBe('保存')
+    expect(kernel({ language: 'zh-CN' }).t('应用 {count} 项更改', { count: 3 })).toBe('应用 3 项更改')
+    expect(kernel({ language: 'en-US' }, { documentElement: { lang: 'zh-CN' } }).t('应用更改')).toBe('应用更改')
   })
 })

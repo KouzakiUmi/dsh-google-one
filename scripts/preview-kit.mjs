@@ -1,5 +1,6 @@
 /** Offline DSH host for the production settings plugin. Only RPC data is simulated. */
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { buildClientSource } from './client-bundle.mjs'
@@ -29,11 +30,21 @@ function installPreviewHost() {
     const scenario = query.get('scenario') || container.dataset.scenario
     const configured = scenario !== 'fresh'
     const fault = scenario === 'failure'
+    const partial = fault || scenario === 'partial'
     let revision = 1
+    const pacificDay = '2026-12-05'
+    const since = '2026-12-05T08:00:00Z'
+    const storage = fault ? 'memory-only' : 'persistent'
+    const priceRows = { 'gemini-4-hydrogen|global': { inputPerMillion: 1, outputPerMillion: 8, thinkingOutputPerMillion: 8 } }
+    let price = configured && scenario !== 'unpriced' ? { status: 'ok', fetchedAt: since, source: 'cache', currency: 'USD', stale: fault,
+      models: priceRows } : undefined
     const keyRefs = new Set(configured ? ['AISTUDIO_API_KEY'] : [])
     const settings = { aistudioCredentialRef: 'AISTUDIO_API_KEY', aistudioEnabled: configured,
       vertexEnabled: configured, vertexProject: configured ? 'demo-project' : '', vertexLocation: 'global',
-      vertexAuthMode: 'auto', vertexModels: configured ? [ids[0]] : [], modelOverrides: {} }
+      vertexAuthMode: 'auto', vertexModels: configured ? [ids[0], ids[1]] : [],
+      // Exercise the model-row tags: custom parameters, a renamed row and a leftover setting outside the catalog.
+      modelOverrides: configured ? { 'aistudio-gemini-4-neon': { maxTokens: 16384, reasoningEffort: 'high' },
+        'vertex-ai-gemini-4-neon': { name: 'Neon (Vertex)' }, 'aistudio-gemini-retired-demo': { enabled: false } } : {} }
     const listeners = new Set()
     const remote = {
       settings: {
@@ -60,17 +71,27 @@ function installPreviewHost() {
       models: async () => fault ? { status: 'error', models: [], message: errorMessage }
         : { status: 'ok', models: hasKey() ? catalog : [] },
       usage: async () => !hasKey() ? { status: 'unconfigured' } : fault ? { status: 'error' }
-        : { status: 'ok', pacificDay: '2026-12-05', since: '2026-12-05T00:00:00Z', minute: counts, today: counts, minuteTruncated: false,
+        : { status: 'ok', pacificDay, storage, minute: counts, today: counts, minuteTruncated: false,
           models: [{ model: ids[0], minute: counts, today: counts }] },
     }
     const vertex = {
       authStatus: async ({ verify }) => ({ mode: settings.vertexAuthMode, source: 'adc-file', project: settings.vertexProject, location: settings.vertexLocation,
         state: fault && verify ? 'error' : verify ? 'verified' : 'selected', ...(fault && verify ? { message: errorMessage } : {}) }),
       models: async () => fault ? { status: 'error', message: errorMessage } : { status: 'ok', ids },
-      usage: async () => ({ status: 'ok', today: counts, models: [{ model: ids[0], today: counts }] }),
+      usage: async () => {
+        if (!configured && !settings.vertexEnabled) return { status: 'unconfigured' }
+        const today = { ...counts, reportedRequests: partial ? 2 : counts.requests, cacheReadTokens: partial ? 42 : 0, totalTokens: counts.totalTokens + (partial ? 42 : 0) }
+        const cost = price && { currency: price.currency, total: 0.00176, models: [{ model: ids[0], cost: 0.00176 }], missing: partial ? [ids[0]] : [],
+          unreportedRequests: today.requests - today.reportedRequests, unpricedCacheTokens: today.cacheReadTokens, catalogStale: price.stale, pricingFetchedAt: price.fetchedAt }
+        return { status: 'ok', pacificDay, since, storage, minute: today, today, models: [{ model: ids[0], minute: today, today }], ...(cost ? { cost } : {}) }
+      },
       quotas: async () => fault ? { status: 'error', message: errorMessage }
-        : { status: 'ok', fetchedAt: '2026-12-05T00:00:00Z', metrics: [], usage: [] },
-      pricing: async () => ({ status: 'ok', fetchedAt: '2026-12-05T00:00:00Z', models: {} }),
+        : { status: 'ok', fetchedAt: new Date().toISOString(), metrics: [], usage: [] },
+      pricing: async ({ refresh } = {}) => {
+        if (refresh) price = fault ? { ...price, refreshError: errorMessage } : { status: 'ok', fetchedAt: new Date().toISOString(),
+          source: 'catalog', currency: 'USD', stale: false, models: priceRows }
+        return price ?? { status: 'error', message: '价格目录未加载。' }
+      },
     }
     const acpWritable = !['readonly', 'guest', 'missing'].includes(scenario)
     let acpEnabled = configured
@@ -131,4 +152,21 @@ export function previewPage({ theme = 'dark', language = 'zh-CN', cards = [{ sce
     + cards.map(({ scenario, tab }) => '<section class="preview-card" data-preview-card data-scenario="' + scenario + '" data-tab="' + tab + '"></section>').join('')
     + '</main>' + ['react.production.min.js','react-dom.production.min.js','fixture.js','plugin.js'].map(file => '<script src="' + runtime + file + '"></script>').join('')
     + '</body></html>\n'
+}
+
+/** The downloadable demo runs exactly the same client and mock host; no server or companion files. */
+export function portableVertexPreview(runtimeDir) {
+  const hashes = []
+  const html = previewPage({ theme: 'light', cards: [{ scenario: 'partial', tab: 'vertex' }] })
+    .replace(/<script src="\.\/runtime\/([\w.-]+\.js)"><\/script>/g, (_match, name) => {
+      const script = readFileSync(join(runtimeDir, name), 'utf8').replace(/\r\n?/g, '\n').replace(/<\/script/gi, '<\\/script')
+      hashes.push(`'sha256-${createHash('sha256').update(script, 'utf8').digest('base64')}'`)
+      return `<script>${script}</script>`
+    })
+  if (hashes.length !== 4 || !html.includes("script-src 'self' file:")) throw new Error('Offline preview template changed')
+  const notices = [new URL('../LICENSE', import.meta.url), join(dirname(require.resolve('react')), 'LICENSE'), join(dirname(require.resolve('react-dom')), 'LICENSE')]
+  const credits = [...new Set(notices.map(path => readFileSync(path, 'utf8')))].join('\n\n').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  return html.replace("script-src 'self' file:", `script-src ${hashes.join(' ')}`)
+    .replace('<body>', '<body><aside style="max-width:760px;margin:auto;padding:8px 14px;font-size:13px">离线交互演示 · 使用模拟项目、价格和用量。操作仅影响此页；请勿输入真实密钥。</aside>')
+    .replace('</body>', () => `<footer><details style="max-width:760px;margin:12px auto"><summary>开源许可 / Licenses</summary><pre style="white-space:pre-wrap">${credits}</pre></details></footer></body>`)
 }

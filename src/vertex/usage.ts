@@ -1,16 +1,23 @@
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { reliableGeminiTotal, type GeminiUsageMetadata } from '../proxy/gemini-parts.js'
+import { pacificDay, UsageLedger } from '../runtime/usage-ledger.js'
 
 const MINUTE_MS = 60_000
 const MODEL_CAP = 130
-const pacificDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' })
+// Real Vertex publisher IDs always start with gemini-. This bucket must never be priced as a model.
+const OTHER_MODELS = 'other-models'
 
 export interface VertexUsageCounts {
   requests: number
+  /** 未命中缓存的输入；缓存读取独立计数。 */
   inputTokens: number
+  cacheReadTokens: number
+  /** 正文/工具输出，不含下列思考 token（不同于宿主 TokenUsage.outputTokens）。 */
   outputTokens: number
   reasoningTokens: number
+  /** 优先使用可信上游总量；缺失时仅累计已知且互不重叠的分项。 */
   totalTokens: number
-  /** 收到 usageMetadata 的请求数（其余请求的 token 未知）。 */
+  /** 正常结束且基本输入、输出均已报告的请求数；其余请求仍可能有部分已知 token。 */
   reportedRequests: number
 }
 export interface VertexRateLimitDetails {
@@ -32,15 +39,20 @@ export interface VertexUsageRow {
 }
 export interface VertexUsageCost {
   currency: string
-  total: number
+  total: number | null
   models: Array<{ model: string; cost: number }>
   missing: string[]
+  unreportedRequests?: number
+  unpricedCacheTokens?: number
+  catalogStale?: boolean
+  pricingFetchedAt?: string
 }
 export interface VertexUsageSnapshot {
   status: 'ok'
+  storage?: 'persistent' | 'memory-only'
   /** 统计按太平洋日滚动（与 Google 计费/配额日一致）。 */
   pacificDay: string
-  /** 本轮统计起点（Host 进程内首次使用该凭据的时间）。 */
+  /** 本进程本次选择该范围的时间；日汇总也可含之前进程派发的请求。 */
   since: string
   minute: VertexUsageCounts
   today: VertexUsageCounts
@@ -51,140 +63,155 @@ export interface VertexUsageSnapshot {
 }
 export type VertexUsageResult = VertexUsageSnapshot | { status: 'unconfigured' | 'error' }
 
-const counts = (): VertexUsageCounts => ({ requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0, reportedRequests: 0 })
+const counts = (): VertexUsageCounts => ({ requests: 0, inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0, reportedRequests: 0 })
 const safeAdd = (a: number, b: number): number => Math.min(Number.MAX_SAFE_INTEGER, a + b)
 const isModel = (value: string | null): value is string => value !== null && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/u.test(value)
 
-function addCounts(target: VertexUsageCounts, usage: TokenUsage): void {
-  target.reportedRequests = safeAdd(target.reportedRequests, 1)
-  target.inputTokens = safeAdd(target.inputTokens, usage.inputTokens)
-  target.outputTokens = safeAdd(target.outputTokens, usage.outputTokens)
-  target.reasoningTokens = safeAdd(target.reasoningTokens, usage.reasoningTokens ?? 0)
-  target.totalTokens = safeAdd(target.totalTokens, usage.totalTokens ?? usage.inputTokens + usage.outputTokens + (usage.reasoningTokens ?? 0))
+function addCounts(target: VertexUsageCounts, delta: VertexUsageCounts): void {
+  target.requests = safeAdd(target.requests, delta.requests)
+  target.reportedRequests = safeAdd(target.reportedRequests, delta.reportedRequests)
+  target.inputTokens = safeAdd(target.inputTokens, delta.inputTokens)
+  target.cacheReadTokens = safeAdd(target.cacheReadTokens, delta.cacheReadTokens)
+  target.outputTokens = safeAdd(target.outputTokens, delta.outputTokens)
+  target.reasoningTokens = safeAdd(target.reasoningTokens, delta.reasoningTokens)
+  target.totalTokens = safeAdd(target.totalTokens, delta.totalTokens)
 }
 
-/**
- * Vertex AI 本地用量：按模型累计请求数与响应里的 `usageMetadata` token。
- *
- * 与 AI Studio 的计量一样只覆盖**本插件进程**发出的请求；Host 重启后归零。
- * 没有可用的服务端用量 API 时（Cloud Monitoring 对多数项目不导出配额用量），
- * 这是估算 token 消耗与费用的最可靠来源。
- */
+interface MinuteEntry { readonly model: string; readonly at: number; readonly day: string; receipt?: VertexUsageCounts }
+interface Attempt { readonly entry: MinuteEntry }
+
+/** Daily totals belong to the ledger. Only this process's last minute and structured 429 are volatile. */
 export class VertexUsageStore {
-  private identity = ''
-  private epoch = 0
-  private sequence = 0
-  private day = ''
-  private startedAt = 0
+  private rawScope = 'default'
+  private identity: string | undefined
+  private startedAt: number
   private latest429: VertexRateLimit | undefined
-  private today = counts()
-  private readonly byModel = new Map<string, VertexUsageCounts>()
-  private readonly recent: { id: number; model: string; at: number; usage?: TokenUsage }[] = []
-  private readonly inflight = new Map<number, { identity: string; epoch: number; model: string | null; at: number }>()
+  private readonly recent = new Set<MinuteEntry>()
+  // The stream owns the handle: missing receipts, errors and abandoned iterators cannot leak an inflight map.
+  private active = new WeakSet<Attempt>()
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(private readonly now: () => number = Date.now, private readonly ledger = new UsageLedger({ memoryOnly: true, now })) {
+    this.startedAt = now()
+  }
 
-  /** 配置（项目/区域/密钥）变化时开启新的统计区间。 */
-  activate(identity: string): void {
-    if (this.identity === identity) return
-    this.identity = identity
-    this.epoch += 1
-    this.day = ''
+  /** Switching back restores that scope's ledger, not its old in-flight requests or transient diagnostics. */
+  activate(rawScope: string): void {
+    if (this.rawScope === rawScope) return
+    this.rawScope = rawScope
+    this.identity = undefined
+    this.active = new WeakSet()
     this.startedAt = this.now()
     this.latest429 = undefined
-    this.today = counts()
-    this.byModel.clear()
-    this.recent.length = 0
-    this.inflight.clear()
-    this.rollDay(this.now())
+    this.recent.clear()
   }
 
   /** 在实际发起 HTTP 请求的边界调用：即使响应失败也计一次请求。 */
-  start(model: string | null): number | undefined {
+  start(model: string | null): Attempt | undefined {
     if (!isModel(model)) return undefined
     const now = this.now()
     this.roll(now)
-    const id = ++this.sequence
-    this.inflight.set(id, { identity: this.identity, epoch: this.epoch, model, at: now })
-    this.recent.push({ id, model, at: now })
-    this.addRequest(model)
-    return id
+    const entry: MinuteEntry = { at: now, model, day: pacificDay(now) }
+    const attempt: Attempt = { entry }
+    this.ledger.add(this.ledgerIdentity(), entry.day, model, { requests: 1 })
+    this.recent.add(entry)
+    this.active.add(attempt)
+    return attempt
   }
 
-  reportUsage(attempt: number | undefined, model: string, usage: TokenUsage): void {
-    if (attempt === undefined || !isModel(model)) return
-    const record = this.inflight.get(attempt)
-    if (record === undefined || record.identity !== this.identity || record.epoch !== this.epoch) return
-    this.rollDay(this.now())
-    addCounts(this.today, usage)
-    addCounts(this.modelCounts(model), usage)
-    const recent = this.recent.find(item => item.id === attempt)
-    if (recent !== undefined) recent.usage = usage
+  /** Consume the final normalized host receipt exactly once. Host output includes reasoning. */
+  reportUsage(attempt: Attempt | undefined, model: string, usage: TokenUsage): void {
+    if (!this.isActive(attempt) || attempt.entry.model !== model) return
+    const { inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0, reasoningTokens = 0 } = usage
+    const known = safeAdd(safeAdd(inputTokens, outputTokens), safeAdd(cacheReadTokens, cacheWriteTokens))
+    this.commit(attempt, { requests: 0, reportedRequests: 1, inputTokens, cacheReadTokens,
+      outputTokens: outputTokens - reasoningTokens, reasoningTokens, totalTokens: Math.max(usage.totalTokens ?? 0, known) })
   }
 
-  record429(attempt: number | undefined, source: VertexRateLimit['source'], details: VertexRateLimitDetails): void {
-    if (attempt === undefined) return
-    const record = this.inflight.get(attempt)
-    if (record === undefined || record.identity !== this.identity || record.epoch !== this.epoch) return
+  /** A partial or interrupted stream may have real billable observations but never counts as a full receipt. */
+  reportPartial(attempt: Attempt | undefined, metadata: GeminiUsageMetadata): void {
+    if (!this.isActive(attempt)) return
+    const { promptTokenCount = 0, cachedContentTokenCount: cacheReadTokens = 0, candidatesTokenCount: outputTokens = 0,
+      thoughtsTokenCount: reasoningTokens = 0 } = metadata
+    const inputTokens = Math.max(0, promptTokenCount - cacheReadTokens)
+    const known = safeAdd(safeAdd(inputTokens, cacheReadTokens), safeAdd(outputTokens, reasoningTokens))
+    this.commit(attempt, { requests: 0, reportedRequests: 0, inputTokens, cacheReadTokens, outputTokens, reasoningTokens,
+      totalTokens: reliableGeminiTotal(metadata) ?? known })
+  }
+
+  finish(attempt: Attempt | undefined): void {
+    if (attempt !== undefined) this.active.delete(attempt)
+  }
+
+  record429(attempt: Attempt | undefined, source: VertexRateLimit['source'], details: VertexRateLimitDetails): void {
+    if (!this.isActive(attempt)) return
     const at = new Date(this.now()).toISOString()
     if (this.latest429 !== undefined && this.latest429.at > at) return
-    this.latest429 = { at, source, model: record.model, ...details }
+    this.latest429 = { at, source, model: attempt.entry.model, ...details }
   }
 
   snapshot(): VertexUsageSnapshot {
     const now = this.now()
     this.roll(now)
-    const minute = counts()
+    const day = pacificDay(now)
+    const today = counts(), minute = counts()
+    const byModel = new Map<string, VertexUsageRow>()
+    const row = (model: string) => {
+      let item = byModel.get(model)
+      if (item === undefined) { item = { model, today: counts(), minute: counts() }; byModel.set(model, item) }
+      return item
+    }
+    // Re-read rather than memoizing: another live Host can add to the same identity/day.
+    for (const record of this.ledger.readDay(this.ledgerIdentity(), day)) {
+      addCounts(today, record)
+      addCounts(row(record.model || OTHER_MODELS).today, record)
+    }
+    const namedToday = byModel.has(OTHER_MODELS) ? new Set(byModel.keys()) : undefined
     for (const item of this.recent) {
+      const minuteModel = namedToday !== undefined && item.day === day && !namedToday.has(item.model) ? OTHER_MODELS : item.model
+      const perModel = row(minuteModel).minute
       minute.requests = safeAdd(minute.requests, 1)
-      if (item.usage === undefined) continue
-      addCounts(minute, item.usage)
+      perModel.requests = safeAdd(perModel.requests, 1)
+      if (item.receipt !== undefined) { addCounts(minute, item.receipt); addCounts(perModel, item.receipt) }
     }
-    const minuteModels = new Map<string, VertexUsageCounts>()
-    for (const item of this.recent) {
-      let row = minuteModels.get(item.model)
-      if (row === undefined) { row = counts(); minuteModels.set(item.model, row) }
-      row.requests = safeAdd(row.requests, 1)
-      if (item.usage !== undefined) addCounts(row, item.usage)
+    const models = [...byModel.values()].sort((a, b) => b.today.requests - a.today.requests || b.minute.requests - a.minute.requests || a.model.localeCompare(b.model))
+    if (models.length > MODEL_CAP) {
+      // The day already has a bounded ledger. Extra minute-only models (e.g. across midnight) still count.
+      const other = row(OTHER_MODELS)
+      const named = models.filter(item => item !== other)
+      for (const omitted of named.slice(MODEL_CAP - 1)) {
+        addCounts(other.minute, omitted.minute)
+        addCounts(other.today, omitted.today)
+      }
+      models.length = 0
+      models.push(...named.slice(0, MODEL_CAP - 1), other)
     }
-    const models: VertexUsageRow[] = [...new Set([...this.byModel.keys(), ...minuteModels.keys()])].map(model => ({
-      model,
-      minute: minuteModels.get(model) ?? counts(),
-      today: { ...(this.byModel.get(model) ?? counts()) },
-    })).sort((a, b) => b.today.requests - a.today.requests || b.minute.requests - a.minute.requests || a.model.localeCompare(b.model))
-    if (models.length > MODEL_CAP) models.length = MODEL_CAP
     return {
-      status: 'ok',
-      pacificDay: this.day,
-      since: new Date(this.startedAt || this.now()).toISOString(),
-      minute,
-      today: { ...this.today },
-      models,
+      status: 'ok', storage: this.ledger.storage, pacificDay: day,
+      since: new Date(this.startedAt).toISOString(), minute, today, models,
       ...(this.latest429 === undefined ? {} : { last429: { ...this.latest429 } }),
     }
   }
 
-  private addRequest(model: string): void {
-    this.today.requests = safeAdd(this.today.requests, 1)
-    this.modelCounts(model).requests = safeAdd(this.modelCounts(model).requests, 1)
+  private isActive(attempt: Attempt | undefined): attempt is Attempt {
+    return attempt !== undefined && this.active.has(attempt)
   }
 
-  private modelCounts(model: string): VertexUsageCounts {
-    let value = this.byModel.get(model)
-    if (value === undefined) { value = counts(); this.byModel.set(model, value) }
-    return value
+  private ledgerIdentity(): string {
+    // Mounting, selecting a route or changing configuration must not open/create a ledger.
+    return this.identity ??= this.ledger.identity('vertex', this.rawScope)
+  }
+
+  private commit(attempt: Attempt, receipt: VertexUsageCounts): void {
+    if (attempt.entry.receipt !== undefined || !Object.values(receipt).every(n => Number.isSafeInteger(n) && n >= 0)) return
+    // Dispatch and receipt must share a day, even when the response arrives after Pacific midnight.
+    this.ledger.add(this.ledgerIdentity(), attempt.entry.day, attempt.entry.model, receipt)
+    attempt.entry.receipt = receipt
   }
 
   private roll(now: number): void {
-    this.rollDay(now)
-    while (this.recent.length > 0 && this.recent[0]!.at <= now - MINUTE_MS) this.recent.shift()
-  }
-
-  private rollDay(now: number): void {
-    const next = pacificDate.format(now)
-    if (this.day === next) return
-    this.day = next
-    this.today = counts()
-    this.byModel.clear()
+    for (const entry of this.recent) {
+      if (entry.at > now - MINUTE_MS) break
+      this.recent.delete(entry)
+    }
   }
 }

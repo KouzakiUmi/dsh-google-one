@@ -3,6 +3,7 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { BlockAssembler, createAssistantMessage, createToolResultMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { AdapterRequestOptions } from '../src/adapter/request-options.js'
+import { ProxyConfigError } from '../src/runtime/proxy-env.js'
 import type { ModelOverride } from '../src/settings.js'
 import { VertexAdapter } from '../src/vertex/adapter.js'
 import { VertexUsageStore } from '../src/vertex/usage.js'
@@ -16,8 +17,8 @@ const prompt: AdapterRequestOptions = { provider, model, messages: [{ role: 'use
 const event = (parts: unknown[], finishReason?: string) => ({ candidates: [{ content: { parts }, finishReason }] })
 const sse = (...events: unknown[]) => new Response(events.map(value => `data: ${JSON.stringify(value)}\r\n\r\n`).join(''), { headers: { 'content-type': 'text/event-stream' } })
 
-function fixture() {
-  const state = { enabled: true, project: 'fixture-project', location: 'global', models: [wire], overrides: {} as Record<string, ModelOverride> }
+function fixture(dispatch?: ConstructorParameters<typeof VertexAdapter>[0]['dispatch']) {
+  const state = { enabled: true, project: 'fixture-project', location: 'global', source: 'fixture-source', models: [wire], overrides: {} as Record<string, ModelOverride> }
   const settings: VertexSettingsBus = {
     enabled: () => state.enabled, project: () => state.project, location: () => state.location, models: () => state.models,
     modelSettings: () => ({ modelOverrides: state.overrides }), proxySettings: () => ({}), subscribe: () => () => {},
@@ -25,7 +26,7 @@ function fixture() {
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => sse(event([{ text: 'hello' }], 'STOP')))
   const token = vi.fn<(signal: AbortSignal) => Promise<string>>().mockResolvedValue('fixture-token')
   const usage = new VertexUsageStore()
-  return { state, fetch, token, usage, adapter: new VertexAdapter({ settings, fetch, token, usage, usageIdentity: () => 'fixture' }) }
+  return { state, fetch, token, usage, adapter: new VertexAdapter({ settings, fetch, dispatch, token, usage, usageIdentity: () => state.source }) }
 }
 
 async function collect(stream: AsyncIterable<StreamChunk>) {
@@ -84,6 +85,100 @@ describe('Vertex AI standard Gemini stream', () => {
       quotaMetric: 'aiplatform.googleapis.com/global_generate_content_requests_per_minute_per_project_per_base_model',
     })
     expect(usage.snapshot().today).toMatchObject({ requests: 2, reportedRequests: 1 })
+  })
+
+  it('uses resolved project, region and credential source for the day without exposing those identifiers', async () => {
+    const { adapter, state, usage } = fixture()
+    state.project = ''; state.location = ''
+    try {
+      vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'inherited-project')
+      vi.stubEnv('GOOGLE_CLOUD_LOCATION', 'global')
+      await collect(adapter.stream(prompt))
+      vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'other-project')
+      adapter.syncScope()
+      expect(usage.snapshot().today.requests).toBe(0)
+      state.project = ' inherited-project '
+      adapter.syncScope()
+      expect(usage.snapshot().today.requests).toBe(1)
+      vi.stubEnv('GOOGLE_CLOUD_LOCATION', 'europe-west1')
+      adapter.syncScope()
+      expect(usage.snapshot().today.requests).toBe(0)
+      state.location = 'global'; state.source = '/fixture/second-credential.json'
+      adapter.syncScope()
+      expect(usage.snapshot().today.requests).toBe(0)
+      state.source = 'fixture-source'
+      adapter.syncScope()
+      expect(usage.snapshot()).toMatchObject({ today: { requests: 1 }, minute: { requests: 0 } })
+      expect(JSON.stringify(usage.snapshot())).not.toMatch(/fixture-source|inherited-project|credential\.json|fixture-token/)
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('counts only HTTP-client dispatch, including failed connections but excluding local proxy rejection', async () => {
+    const dispatch = vi.fn<NonNullable<ConstructorParameters<typeof VertexAdapter>[0]['dispatch']>>()
+      .mockRejectedValueOnce(new ProxyConfigError('unusable test proxy'))
+      .mockImplementationOnce(async (_url, _init, onDispatch) => { onDispatch(); throw new Error('connection failed') })
+    const { adapter, fetch, usage } = fixture(dispatch)
+    await expect(collect(adapter.stream(prompt))).rejects.toMatchObject({ code: 'AGY_INVALID_PROXY' })
+    expect(usage.snapshot().today.requests).toBe(0)
+    await expect(collect(adapter.stream(prompt))).rejects.toMatchObject({ code: 'TRANSPORT' })
+    expect(usage.snapshot().today).toMatchObject({ requests: 1, reportedRequests: 0, totalTokens: 0 })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('retains prompt-only, candidate-only and total-only observations without inventing complete receipts', async () => {
+    const { adapter, fetch, usage } = fixture()
+    const reply = (usageMetadata: unknown) => sse({ ...event([{ text: 'result' }], 'STOP'), usageMetadata })
+    fetch.mockResolvedValueOnce(reply({ promptTokenCount: 10, cachedContentTokenCount: 3 }))
+    await collect(adapter.stream(prompt))
+    expect(usage.snapshot().today).toMatchObject({ requests: 1, reportedRequests: 0, inputTokens: 7, cacheReadTokens: 3, totalTokens: 10 })
+    fetch.mockResolvedValueOnce(reply({ candidatesTokenCount: 3, thoughtsTokenCount: 2 }))
+    await collect(adapter.stream(prompt))
+    expect(usage.snapshot().today).toMatchObject({ requests: 2, reportedRequests: 0, inputTokens: 7, outputTokens: 3, reasoningTokens: 2, totalTokens: 15 })
+    fetch.mockResolvedValueOnce(reply({ totalTokenCount: 19 }))
+    const chunks = await collect(adapter.stream(prompt))
+    expect(chunks.some(chunk => chunk.type === 'usage')).toBe(false)
+    expect(usage.snapshot().today).toMatchObject({ requests: 3, reportedRequests: 0, inputTokens: 7, outputTokens: 3, reasoningTokens: 2, totalTokens: 34 })
+    fetch.mockResolvedValueOnce(sse(
+      { ...event([{ text: 'result' }]), usageMetadata: { promptTokenCount: 4, cachedContentTokenCount: 1 } },
+      { ...event([], 'STOP'), usageMetadata: { candidatesTokenCount: 3, thoughtsTokenCount: 2 } },
+      { usageMetadata: { totalTokenCount: 11 } },
+    ))
+    const complete = await collect(adapter.stream(prompt))
+    expect(complete.filter(chunk => chunk.type === 'usage')).toEqual([{ type: 'usage', usage: {
+      inputTokens: 3, cacheReadTokens: 1, outputTokens: 5, reasoningTokens: 2, totalTokens: 11,
+    } }])
+    const expected = { requests: 4, reportedRequests: 1, inputTokens: 10, cacheReadTokens: 4, outputTokens: 6, reasoningTokens: 4, totalTokens: 45 }
+    expect(usage.snapshot()).toMatchObject({ today: expected, minute: expected, models: [{ model: wire, today: expected }] })
+  })
+
+  it('settles and closes once on transport error, user cancellation, or early iterator return', async () => {
+    const { adapter, fetch, usage } = fixture()
+    const start = vi.spyOn(usage, 'start')
+    const finish = vi.spyOn(usage, 'finish')
+    const partial = { ...event([{ text: 'first' }]), usageMetadata: { promptTokenCount: 8, candidatesTokenCount: 3, thoughtsTokenCount: 1 } }
+    fetch.mockResolvedValueOnce(new Response(`data: ${JSON.stringify(partial)}\n\ndata: broken-json\n\n`, { headers: { 'content-type': 'text/event-stream' } }))
+    await expect(collect(adapter.stream(prompt))).rejects.toMatchObject({ code: 'TRANSPORT' })
+    for (const cancel of [true, false]) {
+      fetch.mockResolvedValueOnce(sse(partial, event([{ text: 'last' }], 'STOP')))
+      const controller = new AbortController()
+      const iterator = adapter.stream({ ...prompt, signal: controller.signal })[Symbol.asyncIterator]()
+      expect((await iterator.next()).value).toMatchObject({ type: 'block-start' })
+      if (cancel) {
+        controller.abort()
+        let next = await iterator.next()
+        while (!next.done && next.value.type !== 'finish') next = await iterator.next()
+        expect(next.value).toMatchObject({ type: 'finish', reason: { kind: 'aborted' } })
+      }
+      await iterator.return?.()
+    }
+    expect(finish).toHaveBeenCalledTimes(3)
+    for (const { value: handle } of start.mock.results) {
+      usage.reportUsage(handle, wire, { inputTokens: 50, outputTokens: 50 })
+      usage.record429(handle, 'http', { quotaId: 'after-close' })
+    }
+    const expected = { requests: 3, reportedRequests: 0, inputTokens: 24, outputTokens: 9, reasoningTokens: 3, totalTokens: 36 }
+    expect(usage.snapshot()).toMatchObject({ today: expected, minute: expected })
+    expect(usage.snapshot().last429).toBeUndefined()
   })
 
   it('replays real signatures and upstream IDs through host assembly, but isolates project, region and provider', async () => {
@@ -148,6 +243,24 @@ describe('Vertex AI standard Gemini stream', () => {
     expect(cancel).toHaveBeenCalledOnce()
   })
 
+  it('seals only already observed counters in the original scope when settings abort a paused stream', async () => {
+    const { adapter, state, fetch, usage } = fixture()
+    fetch.mockResolvedValueOnce(sse(
+      { ...event([{ text: 'first' }]), usageMetadata: { promptTokenCount: 12, cachedContentTokenCount: 2 } },
+      { ...event([{ text: 'unread' }], 'STOP'), usageMetadata: { candidatesTokenCount: 100 } },
+    ))
+    const stream = adapter.stream(prompt)[Symbol.asyncIterator]()
+    expect((await stream.next()).value).toMatchObject({ type: 'block-start' })
+    state.project = 'other-project'; adapter.syncScope()
+    expect(usage.snapshot().today.requests).toBe(0)
+    state.project = 'fixture-project'; adapter.syncScope()
+    const expected = { requests: 1, reportedRequests: 0, inputTokens: 10, cacheReadTokens: 2, outputTokens: 0, totalTokens: 12 }
+    // Visible before the consumer returns; buffered but unread fields must never be charged to a later scope.
+    expect(usage.snapshot().today).toMatchObject(expected)
+    await stream.return?.()
+    expect(usage.snapshot().today).toMatchObject(expected)
+  })
+
   it.each([[401, 'AUTH'], [403, 'FORBIDDEN'], [404, 'INVALID_MODEL'], [429, 'RATE_LIMIT'], [503, 'UPSTREAM']])('maps HTTP %i to %s and never retries/falls back', async (status, code) => {
     const { adapter, fetch } = fixture()
     fetch.mockResolvedValueOnce(new Response('fixture-token must not surface', { status }))
@@ -195,8 +308,8 @@ describe('Vertex AI standard Gemini stream', () => {
     state.overrides = { [model]: { temperature: 0.7 } }
     const [row] = await adapter.listModels(provider)
     expect(row).toMatchObject({ inputModalities: ['text'], contextWindowSource: 'audited', maxOutputTokens: 65_536,
-      compat: { protocol: 'google-generate-content', inputModalities: ['text'], reasoningEfforts: ['low', 'medium', 'high'],
-        upstreamReasoningEffort: 'high', temperature: false, maxStopSequences: 5, protocolMaxOutputTokens: 65_536 } })
+      compat: { protocol: 'google-generate-content', inputModalities: ['text'], reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+        upstreamReasoningEffort: 'high', temperature: true, maxStopSequences: 5, protocolMaxOutputTokens: 65_536 } })
     expect(row).not.toHaveProperty('controls')
     expect(row).toMatchObject({ id: 'gemini-4-hydrogen', name: '4 Hydrogen' })
     expect(adapter.providerInfo(provider).name).toBe('Vertex AI')
@@ -205,15 +318,15 @@ describe('Vertex AI standard Gemini stream', () => {
     expect(prepared.model).toMatchObject({ context: { contextWindow: 1_048_576 }, defaultMaxTokens: 65_536,
       reasoning: { defaultEffort: 'high' } })
     await collect(prepared.stream(prompt))
-    expect(sentConfig(fetch)).toEqual({ maxOutputTokens: 65_536, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } })
+    expect(sentConfig(fetch)).toEqual({ maxOutputTokens: 65_536, temperature: 0.7, thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } })
   })
 
   it('prepares the mapped wire and snapshots its defaults instead of re-reading settings during dispatch', async () => {
     const { adapter, state, fetch } = fixture()
     state.overrides = { [model]: { target: 'gemini-4-argon', contextWindow: 12_000, maxTokens: 2048, stop: ['END'] } }
     expect(listConfiguredVertexModels(state.models, state.overrides)[0]).toMatchObject({ upstreamId: 'gemini-4-argon',
-      contextWindow: 1_048_576, contextWindowSource: 'audited', maxOutputTokens: 65_536, defaultMaxTokens: 2048,
-      compat: { protocolMaxOutputTokens: 65_536, upstreamContextWindow: 1_048_576, upstreamReasoningEffort: 'medium' } })
+      contextWindow: 1_048_576, contextWindowSource: 'audited', maxOutputTokens: 32_768, defaultMaxTokens: 2048,
+      compat: { protocolMaxOutputTokens: 32_768, upstreamContextWindow: 1_048_576, upstreamReasoningEffort: 'medium' } })
     const prepared = await adapter.prepareCall(provider, model)
     expect(prepared.model).toMatchObject({ context: { contextWindow: 12_000 }, defaultMaxTokens: 2048,
       reasoning: { defaultEffort: 'medium' } })
@@ -233,9 +346,10 @@ describe('Vertex AI standard Gemini stream', () => {
 
   it('applies explicit compatible controls and rejects unsupported effort before obtaining ADC', async () => {
     const { adapter, state, fetch, token } = fixture()
-    state.overrides = { [model]: { target: 'gemini-4-neon', reasoningEffort: 'medium', maxTokens: 1200, stop: ['END'] } }
+    state.overrides = { [model]: { target: 'gemini-4-argon', reasoningEffort: 'medium', maxTokens: 1200, stop: ['END'] } }
     const prepared = await adapter.prepareCall(provider, model)
     expect(prepared.model.reasoning?.defaultEffort).toBe('medium')
+    // 4 Argon 实测不接受 XHIGH，本地拒绝。
     await expect(collect(prepared.stream({ ...prompt, reasoningEffort: ReasoningEffortId('xhigh') })))
       .rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
     expect(token).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled()
@@ -243,15 +357,16 @@ describe('Vertex AI standard Gemini stream', () => {
     expect(sentConfig(fetch)).toEqual({ maxOutputTokens: 2000, thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true } })
   })
 
-  it('preserves Flash-Lite audited capacity when mapped and does not send guessed thinking levels', async () => {
+  it('preserves Flash-Lite measured capacity and thinking levels when mapped', async () => {
     const { adapter, state, fetch } = fixture()
     state.overrides = { [model]: { target: 'gemini-3.5-flash-lite' } }
     const prepared = await adapter.prepareCall(provider, model)
     expect(prepared.model).toMatchObject({ context: { contextWindow: 1_048_576 }, defaultMaxTokens: 65_536 })
-    expect(prepared.model.reasoning).toBeUndefined()
+    // Vertex v1 实测接受 MINIMAL–HIGH，拒绝 XHIGH。
+    expect(prepared.model.reasoning?.efforts.map(effort => effort.id)).toEqual(['minimal', 'low', 'medium', 'high'])
     await collect(prepared.stream(prompt))
     expect(String(fetch.mock.lastCall?.[0])).toContain('/models/gemini-3.5-flash-lite:streamGenerateContent')
-    expect(sentConfig(fetch)).toEqual({ maxOutputTokens: 65_536 })
+    expect(sentConfig(fetch)).toEqual({ maxOutputTokens: 65_536, thinkingConfig: { thinkingLevel: 'MINIMAL', includeThoughts: true } })
   })
 
   it('rejects images and out-of-range generation options before obtaining ADC', async () => {
@@ -275,7 +390,7 @@ describe('Vertex AI standard Gemini stream', () => {
     const prepared = await adapter.prepareCall(provider, 'vertex-ai-gemini-3.8-flash')
     expect(prepared.model.reasoning).toMatchObject({ defaultEffort: 'medium' })
     await collect(prepared.stream({ ...prompt, model: 'vertex-ai-gemini-3.8-flash' }))
-    expect(sentConfig(fetch)).toEqual({ thinkingConfig: { thinkingLevel: 'MEDIUM', includeThoughts: true } })
+    expect(sentConfig(fetch)).toEqual({ maxOutputTokens: 65_536, thinkingConfig: { thinkingLevel: 'MEDIUM', includeThoughts: true } })
   })
 })
 

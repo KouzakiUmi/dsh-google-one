@@ -10,8 +10,8 @@ describe('Vertex Typert catalog', () => {
   const scope = { project: '', location: '' }
   const authStatus = vi.fn(async (verify: boolean) => ({ mode: 'auto' as const, source: 'gcloud' as const, project: 'test-project', location: 'global', state: verify ? 'verified' as const : 'selected' as const }))
   const usage = (): VertexUsageResult => ({ status: 'ok', pacificDay: '2026-11-29', since: new Date(0).toISOString(),
-    minute: { requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0, reportedRequests: 0 },
-    today: { requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0, reportedRequests: 0 }, models: [] })
+    minute: { requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0, totalTokens: 0, reportedRequests: 0 },
+    today: { requests: 0, inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0, totalTokens: 0, reportedRequests: 0 }, models: [] })
   const quotas = vi.fn(async (_request: unknown): Promise<VertexQuotaResult> => ({ status: 'ok', fetchedAt: new Date(0).toISOString(), metrics: [], usage: [] }))
   const pricing = vi.fn(async (_refresh: boolean): Promise<VertexPricingResult> => ({ status: 'error', message: 'not loaded' }))
 
@@ -76,5 +76,33 @@ describe('Vertex Typert catalog', () => {
     expect(() => schema.parse({ status: 'ok', ids: ['https://example.invalid'] })).toThrow(TypeError)
     expect(() => schema.parse({ status: 'ok', ids: ['gemini-4-image'] })).toThrow(TypeError)
     expect(() => schema.parse({ status: 'ok', ids: Array(513).fill('gemini-fixture') })).toThrow(TypeError)
+  })
+
+  it('preserves unknown vs zero, partial totals and storage status across the wire', () => {
+    const result = AGY_VERTEX_INVOCATIONS.find(item => item.method === 'usage')!.result
+    if (result.mode !== 'strict') throw new Error('Expected strict codec')
+    const schema = result.create()
+    const cost = { currency: 'USD', total: null, models: [], missing: ['gemini-demo'], unreportedRequests: 1, unpricedCacheTokens: 12 }
+    const snapshot = { ...usage(), storage: 'memory-only', cost }
+    expect(schema.parse(snapshot)).toEqual(snapshot)
+    const partial = { ...snapshot, cost: { ...cost, total: 0.25, models: [{ model: 'gemini-demo', cost: 0.25 }] } }
+    expect(schema.parse(partial)).toEqual(partial)
+    expect(() => schema.parse({ ...snapshot, storage: 'saved-maybe' })).toThrow(TypeError)
+    expect(() => schema.parse({ ...snapshot, cost: { ...cost, unreportedRequests: -1 } })).toThrow(TypeError)
+    expect(() => schema.parse({ ...snapshot, cost: { ...cost, total: Number.NaN } })).toThrow(TypeError)
+  })
+
+  it('validates stale and write-failure flags without discarding the last good prices', () => {
+    const result = AGY_VERTEX_INVOCATIONS.find(item => item.method === 'pricing')!.result
+    if (result.mode !== 'strict') throw new Error('Expected strict codec')
+    const schema = result.create()
+    const value = { status: 'ok', source: 'cache', currency: 'USD', fetchedAt: new Date(0).toISOString(),
+      models: { 'gemini-demo|global': { inputPerMillion: 1, outputPerMillion: 2 } }, stale: true, refreshError: 'offline', cacheWriteFailed: true }
+    expect(schema.parse(value)).toEqual(value)
+    const onePrice = { ...value, models: { 'gemini-demo|global': { inputPerMillion: 1 } } }
+    expect(schema.parse(onePrice)).toEqual(onePrice)
+    expect(() => schema.parse({ ...value, models: { model: {} } })).toThrow(TypeError)
+    expect(() => schema.parse({ ...value, cacheWriteFailed: 1 })).toThrow(TypeError)
+    expect(() => schema.parse({ ...value, models: { model: { inputPerMillion: -2, outputPerMillion: 1 } } })).toThrow(TypeError)
   })
 })

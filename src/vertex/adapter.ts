@@ -1,9 +1,9 @@
 import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
-import type { LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { LlmModelInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { AdapterPreparedCall, AdapterRequestOptions } from '../adapter/request-options.js'
 import { buildGeminiPayload } from '../adapter/gemini-payload.js'
 import { assembleGeminiStream, createGeminiBlockAssembler } from '../proxy/gemini-stream.js'
-import { reportsContextWindowExceeded } from '../proxy/gemini-parts.js'
+import { reportsContextWindowExceeded, type GeminiUsageMetadata } from '../proxy/gemini-parts.js'
 import { ProxyTransportError, readProxyText } from '../proxy/transport.js'
 import { llmError } from '../runtime/llm-error.js'
 import { ProxyConfigError } from '../runtime/proxy-env.js'
@@ -24,12 +24,14 @@ interface VertexAdapterOptions {
   settings: VertexSettingsBus
   token(signal: AbortSignal): Promise<string>
   fetch: typeof fetch
+  dispatch?: (input: string, init: RequestInit, onDispatch: () => void) => Promise<Response>
   usage: VertexUsageStore
-  /** 配置身份键（项目 | 区域 | 密钥路径）：变化时开启新的用量统计区间。 */
+  /** Host-only credential source/configuration locator. Never an access token or credential document. */
   usageIdentity(): string
 }
 
 type VertexModel = ReturnType<typeof listConfiguredVertexModels>[number]
+type UsageAttempt = ReturnType<VertexUsageStore['start']>
 interface Selection { target: VertexTarget; model: LlmResolvedModelInfo; controls: VertexModel['controls']; generation: AbortSignal }
 
 export class VertexAdapter extends LlmAdapter {
@@ -42,13 +44,13 @@ export class VertexAdapter extends LlmAdapter {
   /** A scope transition invalidates prior selections, even if settings later return to the original scope. */
   syncScope(scope = this.scope()): void {
     const settings = this.options.settings
-    const key = JSON.stringify([settings.enabled(), scope.project, scope.location,
-      this.options.usageIdentity(), settings.proxySettings()])
+    const usageScope = JSON.stringify([scope.project, scope.location, this.options.usageIdentity()])
+    const key = JSON.stringify([settings.enabled(), usageScope, settings.proxySettings()])
     if (key === this.identity || this.disposed) return
     this.generation.abort()
     this.generation = new AbortController()
     this.identity = key
-    this.options.usage.activate(this.options.usageIdentity())
+    this.options.usage.activate(usageScope)
   }
 
   dispose(): void { this.disposed = true; this.generation.abort() }
@@ -136,14 +138,32 @@ export class VertexAdapter extends LlmAdapter {
     const signal = options.signal === undefined ? generation : AbortSignal.any([generation, options.signal])
     const transport = new AbortController()
     const requestSignal = AbortSignal.any([signal, transport.signal])
+    let attempt: UsageAttempt
+    let observed: GeminiUsageMetadata | undefined
+    let normalized: TokenUsage | undefined
+    const { usage } = this.options
+    const onAbort = () => settle(false)
+    const settle = (complete: boolean) => {
+      if (attempt === undefined) return
+      requestSignal.removeEventListener('abort', onAbort)
+      if (complete && normalized !== undefined) usage.reportUsage(attempt, target.wireModel, normalized)
+      else if (observed !== undefined) usage.reportPartial(attempt, observed)
+      usage.finish(attempt)
+      attempt = undefined
+    }
     try {
       if (signal.aborted) { yield finishChunk('aborted', 'CANCELLED'); return }
       const request = buildGeminiPayload(options, { label: VERTEX_LABEL, controls, replayBlocks: (message, kinds) => vertexReplayBlocks(message, kinds, target) })
       const token = await this.options.token(signal)
       this.syncScope()
       if (signal.aborted) { yield finishChunk('aborted', 'CANCELLED'); return }
-      const attempt = this.options.usage.start(target.wireModel)
-      const response = await this.post(vertexStreamUrl(target), token, target, request, transport, requestSignal)
+      const response = await this.post(vertexStreamUrl(target), token, target, request, transport, requestSignal, () => {
+        this.syncScope()
+        requestSignal.throwIfAborted()
+        attempt = usage.start(target.wireModel)
+        // Seal any observation already made, even if a cancelled consumer never resumes the iterator.
+        if (attempt !== undefined) requestSignal.addEventListener('abort', onAbort, { once: true })
+      })
       if (requestSignal.aborted) {
         void response.body?.cancel().catch(() => undefined)
         signal.throwIfAborted()
@@ -152,27 +172,31 @@ export class VertexAdapter extends LlmAdapter {
       if (!response.ok) {
         if (response.status === 429) {
           const details = await readVertexRateLimit(response, requestSignal)
-          if (details !== undefined) this.options.usage.record429(attempt, 'http', details)
+          if (details !== undefined && !requestSignal.aborted) usage.record429(attempt, 'http', details)
         }
         throw await statusError(response, requestSignal)
       }
-      for await (const chunk of streamResponse(response, requestSignal, target, attempt, this.options.usage)) {
-        if (chunk.type === 'usage') this.options.usage.reportUsage(attempt, target.wireModel, chunk.usage)
+      for await (const chunk of streamResponse(response, requestSignal, target, attempt, usage, metadata => { observed = metadata })) {
+        if (chunk.type === 'usage') normalized = chunk.usage
+        if (chunk.type === 'finish') settle(!requestSignal.aborted && chunk.reason.kind !== 'error' && chunk.reason.kind !== 'aborted')
         yield chunk
       }
     } catch (error) {
+      settle(false)
       if (signal.aborted) { yield finishChunk('aborted', 'CANCELLED'); return }
       throw vertexError(error)
     } finally {
+      // Handles parser/network failures and a consumer breaking out of the async iterator.
+      settle(false)
       transport.abort()
     }
   }
 
-  private async post(url: string, token: string, target: VertexTarget, payload: Record<string, unknown>, transport: AbortController, signal: AbortSignal): Promise<Response> {
+  private async post(url: string, token: string, target: VertexTarget, payload: Record<string, unknown>, transport: AbortController, signal: AbortSignal, onDispatch: () => void): Promise<Response> {
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; transport.abort() }, HEADER_TIMEOUT_MS)
     try {
-      return await this.options.fetch(url, {
+      const init: RequestInit = {
         method: 'POST', redirect: 'error', signal,
         headers: {
           authorization: `Bearer ${token}`,
@@ -183,7 +207,10 @@ export class VertexAdapter extends LlmAdapter {
           'x-goog-user-project': target.project,
         },
         body: JSON.stringify(payload),
-      })
+      }
+      if (this.options.dispatch !== undefined) return await this.options.dispatch(url, init, onDispatch)
+      onDispatch()
+      return await this.options.fetch(url, init)
     } catch (error) {
       if (timedOut) throw llmError('等待 Vertex AI 响应超时', 'TIMEOUT')
       throw error
@@ -191,12 +218,14 @@ export class VertexAdapter extends LlmAdapter {
   }
 }
 
-async function* streamResponse(response: Response, signal: AbortSignal, target: VertexTarget, attempt: number | undefined, usage: VertexUsageStore): AsyncGenerator<StreamChunk> {
+async function* streamResponse(response: Response, signal: AbortSignal, target: VertexTarget, attempt: UsageAttempt, usage: VertexUsageStore,
+  onUsageMetadata: (metadata: GeminiUsageMetadata) => void): AsyncGenerator<StreamChunk> {
   let limitedFrame = false
   const { finish, eventError, states, sawDone } = yield* assembleGeminiStream(response, {
     signal, sse: { signal, idleTimeoutMs: 240_000, totalTimeoutMs: 600_000, maxBytes: 64 * 1024 * 1024, maxFrameBytes: 2 * 1024 * 1024 },
-    blocks: BLOCKS, hasEmitted: { value: false }, label: VERTEX_LABEL,
+    blocks: BLOCKS, hasEmitted: { value: false }, label: VERTEX_LABEL, onUsageMetadata,
     onEventData: (data) => {
+      if (signal.aborted) return
       const details = inspectVertexRateLimit(data)
       if (details === undefined) return
       limitedFrame = true

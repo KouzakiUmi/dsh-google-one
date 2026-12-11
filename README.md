@@ -18,15 +18,15 @@
 
 ## 快速开始
 
-使用目标 DSH Profile 的插件管理器安装 `dsh-google-one@0.3.0`。在公共 CLI 中可运行下面的命令。[安装与更新](docs/reference.md#安装与更新)
+使用目标 DSH Profile 的插件管理器安装 `dsh-google-one@0.3.1`。在公共 CLI 中可运行下面的命令。[安装与更新](docs/reference.md#安装与更新)
 
 ```console
-dsh plugin --profile web add dsh-google-one@0.3.0
+dsh plugin --profile web add dsh-google-one@0.3.1
 ```
 
 `web` 是公共 CLI 的示例 Profile。DSH NEXT Desktop 请用目标桌面壳提供的 Desktop CLI 或其插件管理页，重载后在设置中打开 **Google One**。[安装与更新说明](docs/reference.md#安装与更新)
 
-- **AI Studio** 页签显示宿主对当前凭据引用的读取结果。沿用已有 key，或在密码框输入后点「保存 key」。启用路由并保存设置，读取目录后勾选所需模型，再到对话的模型选择器选择。改动引用名时先保存新名称。[AI Studio 使用说明](docs/reference.md#选择-google-服务)
+- **AI Studio** 页签显示宿主对当前凭据引用的读取结果。沿用已有 key，或在密码框直接保存密钥（立即写入凭据库，不属于设置草稿）。启用路由并应用设置，读取目录后选好要在对话中使用的模型。改动引用名时先应用新名称。[AI Studio 使用说明](docs/reference.md#选择-google-服务)
 - **Vertex AI** 页签可选自动检测、服务账号 JSON 文件、宿主 `GOOGLE_APPLICATION_CREDENTIALS` 或 gcloud ADC。保存项目、区域和凭据来源，查看生效目标，再按需「检查凭据」。验证成功后可拉取模型，勾选并保存。验证凭据、读取目录和生成各有不同的权限要求。[四种凭据来源](docs/configuration.md#vertex-ai-凭据来源)
 
 ### 首次委派给 Antigravity
@@ -45,6 +45,8 @@ dsh plugin --profile web add dsh-google-one@0.3.0
 | **Antigravity 子代理** | 设置 → Google One → Antigravity ACP | 使用独占用户的官方 CLI 登录。父对话可委派任务或请求刷新订阅额度。支持独立工具与 OAR 委派。 |
 
 AI Studio 与 Vertex AI 可以同时开启。Antigravity 和 Colab 各有独立的组件开关，默认均关闭。
+
+**用量与账单不是一回事。** 当前工作树（未发布）按身份保存本机观测到的每日用量。已启用 Vertex 时，打开该页先看今日小计；缺回执或单价不会被算成零。只有点「联网查配额」或「联网更新价格」才分别查询相应服务，单纯看小计不触发这两项。AI Studio 只显示用量，不显示结算金额。[怎么看用量、部分估算与旧价](docs/reference.md#用量配额与费用估算)
 
 ## 它如何工作
 

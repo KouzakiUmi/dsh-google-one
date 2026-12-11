@@ -10,7 +10,7 @@ function parseJson(text: string): unknown {
   try { return JSON.parse(text.trim().replace(/^\)\]\}'(?:\r?\n)?/u, '')) as unknown } catch { return undefined }
 }
 
-export function inspectAistudioEvent(data: string): { input?: number; limited?: AistudioRateLimitDetails } {
+export function inspectAistudioEvent(data: string, key: string): { input?: number; limited?: AistudioRateLimitDetails } {
   const frame = parseJson(data)
   if (!isRecord(frame)) return {}
   const root = isRecord(frame.response) ? frame.response : frame
@@ -20,7 +20,7 @@ export function inspectAistudioEvent(data: string): { input?: number; limited?: 
   return {
     ...(typeof input === 'number' && Number.isSafeInteger(input) && input >= 0 ? { input } : {}),
     ...(isRecord(error) && (error.code === 429 || error.status === 429 || error.status === 'RESOURCE_EXHAUSTED' || error.code === 'RESOURCE_EXHAUSTED')
-      ? { limited: rateLimitDetails(error) } : {}),
+      ? { limited: rateLimitDetails(error, key) } : {}),
   }
 }
 
@@ -29,7 +29,7 @@ export async function readAistudioError(response: Response, key: string, observe
   try { text = await readProxyText(response, { maxBytes: 64 * 1024, idleTimeoutMs: 5_000, totalTimeoutMs: 5_000, ...(signal === undefined ? {} : { signal }) }) } catch { /* HTTP status and headers remain authoritative */ }
   const parsed = parseJson(text)
   const error = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : undefined
-  const rateLimit = rateLimitDetails(error)
+  const rateLimit = rateLimitDetails(error, key)
   const headerDelay = retryAfter(response.headers.get('retry-after'), observedAt)
   if (headerDelay !== undefined) rateLimit.retryAfterMs = headerDelay
   return { detail: response.status === 429 ? '' : redactAistudioError(typeof error?.message === 'string' ? error.message : text, key), rateLimit }
@@ -51,14 +51,14 @@ export function redactAistudioError(text: string, key?: string): string {
  * 429 详情里的配额字段是上游控制的自由文本；只保留机器可读的标识符形态，
  * 其余（可能包含错误消息/凭据回显）一律丢弃。
  */
-function quotaField(value: unknown, maxLength: number): string | undefined {
+function quotaField(value: unknown, maxLength: number, key: string): string | undefined {
   if (typeof value !== 'string') return undefined
   const text = value.trim()
-  if (text.length === 0 || text.length > maxLength || !/^[A-Za-z0-9._:/=+-]+$/u.test(text)) return undefined
+  if (text.length === 0 || text.length > maxLength || !/^[A-Za-z0-9._:/=+-]+$/u.test(text) || text.includes(key)) return undefined
   return redactAistudioError(text)
 }
 
-function rateLimitDetails(error: Record<string, unknown> | undefined): AistudioRateLimitDetails {
+function rateLimitDetails(error: Record<string, unknown> | undefined, key: string): AistudioRateLimitDetails {
   const result: AistudioRateLimitDetails = {}
   if (!Array.isArray(error?.details)) return result
   for (const detail of error.details.slice(0, 32)) {
@@ -68,9 +68,9 @@ function rateLimitDetails(error: Record<string, unknown> | undefined): AistudioR
       if (Array.isArray(detail.violations)) {
         for (const violation of detail.violations.slice(0, 8)) {
           if (!isRecord(violation)) continue
-          const metric = quotaField(violation.quotaMetric, 300)
-          const id = quotaField(violation.quotaId, 200)
-          const value = quotaField(violation.quotaValue, 50)
+          const metric = quotaField(violation.quotaMetric, 300, key)
+          const id = quotaField(violation.quotaId, 200, key)
+          const value = quotaField(violation.quotaValue, 50, key)
           if (metric !== undefined) result.quotaMetric = metric
           if (id !== undefined) result.quotaId = id
           if (value !== undefined) result.quotaValue = value

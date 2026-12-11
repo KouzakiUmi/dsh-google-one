@@ -110,6 +110,7 @@ function parseUsageResult(value: unknown): AistudioUsageResult {
   if (!isRecord(value)) throw invalid()
   if (value.status === 'unconfigured' || value.status === 'error') return { status: value.status }
   if (value.status !== 'ok' || typeof value.pacificDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value.pacificDay)
+    || (value.storage !== undefined && value.storage !== 'persistent' && value.storage !== 'memory-only')
     || !counts(value.minute) || !counts(value.today) || typeof value.minuteTruncated !== 'boolean'
     || !Array.isArray(value.models) || value.models.length > 130 || !value.models.every(x => isRecord(x) && model(x.model) && counts(x.minute) && counts(x.today))) throw invalid()
   const last = value.last429

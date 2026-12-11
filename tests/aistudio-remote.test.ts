@@ -15,6 +15,9 @@ import type { AistudioAdapter } from '../src/aistudio/adapter.js'
 import type { AistudioUsageResult } from '../src/aistudio/usage.js'
 import * as aistudio from '../src/aistudio/index.js'
 import { createAistudioSettingsBus } from '../src/aistudio/settings-bus.js'
+import { useIsolatedProfile } from './helpers/isolated-profile.js'
+
+useIsolatedProfile()
 
 const CATALOG = [
   { id: 'aistudio-gemini-4-neon', name: 'Gemini 4 Neon', inputModalities: ['text'], contextWindow: 1048576, maxOutputTokens: 90_000, contextWindowSource: 'observed',

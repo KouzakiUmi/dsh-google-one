@@ -24,11 +24,11 @@ node <目标Profile>/node_modules/dsh-google-one/scripts/migrate-profile.mjs "<�
 | `proxyUrl` | 未设置 | 显式出网代理；留空继承 Host 代理环境，Host 也未配置才直连。AI Studio 与 Vertex AI 两条 HTTP 路由出网都使用它。支持 HTTP / HTTPS CONNECT 与 SOCKS5（`socks5h` 等价 `socks5`），不支持 SOCKS4。 |
 | `proxyBypass` | 未设置 | 兼容既有配置的逗号分隔排除列表，支持域名匹配，不支持 CIDR；始终合并 localhost、127.0.0.1、::1。设置页不提供此控制项。 |
 | `aistudioEnabled` | `false` | 保存即注册或注销 `aistudio` 模型路由。设置页显示的「已注册」来自宿主注册表。模型发现另行使用该 key 请求 `GET /v1beta/models`，过滤支持 `generateContent` 的聊天模型。 |
-| `aistudioCredentialRef` | `AISTUDIO_API_KEY` | 供宿主查找 Gemini API key 的引用名。更改名称先保存，随后才能向新引用写 key。「保存 key」立即写入宿主凭据存储，成功后清空输入并重新读取掩码和目录。只读凭据由其宿主管理。模型请求通过 `x-goog-api-key` 头传递实际 key。 |
+| `aistudioCredentialRef` | `AISTUDIO_API_KEY` | 供宿主查找 Gemini API key 的引用名。更改名称先应用草稿，随后才能向新引用写 key。「保存密钥（立即生效）」立即写入宿主凭据存储，成功后清空输入并重新读取掩码和目录。只读凭据由宿主管理。模型请求通过 `x-goog-api-key` 头传递实际 key。 |
 | `vertexEnabled` | `false` | 标准 Vertex AI 独立路由开关（保存即注册 / 注销 `vertex-ai` 路由）。 |
 | `vertexProject` | 空 | Google Cloud 项目 ID 或编号。留空按顺序读取 DSH Host 环境变量 `GOOGLE_CLOUD_PROJECT`、`VERTEXAI_PROJECT`。项目需启用 Vertex AI API，ADC 身份需有预测权限。生成请求带 `x-goog-user-project` 头标明项目。 |
 | `vertexLocation` | 空 | 生成位置：`global`、`us`、`eu` 或如 `us-central1`。留空按顺序读取 `GOOGLE_CLOUD_LOCATION`、`VERTEXAI_LOCATION`，均为空才使用 `global`。已有显式配置优先。模型目录按所选位置裁剪：`global` 提供全部，`us` / `eu` 提供 Flash 线加 Gemini 4，单个区域只提供 2.5 线；已有配置中的模型 ID 不会因刷新被删除。 |
-| `vertexModels` | `[]` | 已保存的 Gemini 发布商模型 ID。设置页通过「拉取模型」从 Google 发布商目录补充草稿，不再提供手填框；已有条目保留。保存后，默认只有 Gemini 4 文本对话型号进入选择器；其他对话型号可在列表手动启用。选择器仍使用原始 Google ID；`modelOverrides` 继续使用 `vertex-ai-` 前缀，与 `aistudio-` 的配置键隔离。 |
+| `vertexModels` | `[]` | 已保存的 Gemini 发布商模型 ID。设置页通过「拉取模型」从 Google 发布商目录补充草稿，也可在列表下方按 ID 手动添加（只接受 `gemini-` 开头的聊天型号）；模型参数里的「移出列表」从草稿删除该 ID 并清掉这一行的设置。拉取不删除已有条目。保存后，默认只有 Gemini 4 文本对话型号进入选择器；其他对话型号可在列表手动启用。选择器仍使用原始 Google ID；`modelOverrides` 继续使用 `vertex-ai-` 前缀，与 `aistudio-` 的配置键隔离。 |
 | `vertexAuthMode` | 自动检测 | 取值 `auto`、`service-account`、`environment`、`gcloud`。旧配置没有此字段且已有服务账号路径时，沿用 `service-account`。见[四种来源](#vertex-ai-凭据来源)。 |
 | `vertexServiceAccountKey` | 空 | `service-account` 模式使用的 JSON 文件绝对路径。仅在选中此方式时显示，切换来源后保留路径供以后选回。Windows 支持盘符绝对路径及 `%APPDATA%` 展开。设置保存路径，密钥文件在 DSH Host 上读取。 |
 
@@ -84,6 +84,19 @@ node <目标Profile>/node_modules/dsh-google-one/scripts/migrate-profile.mjs "<�
 | `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 与小写形式 | `proxyUrl` 未设置时的 Host 代理来源；实际选择与注入见 [`proxy-env.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/main/src/runtime/proxy-env.ts)。 |
 | `NO_PROXY` 与小写形式 | Host 代理绕过来源；本机 loopback 始终加入。 |
 | `DSH_HOME` | 模型目录缓存所在宿主目录。 |
+| `DSH_PROFILE_DIR` | 已启动的 DSH Profile 目录，用于隔离插件自己的用量账本；不是凭据导入位置。 |
+
+### 本地计量数据
+
+用量账本与可重新下载的价格缓存分开存放。账本只保留匿名身份、日期、上游模型和聚合计数；不保存请求正文、原始 API key、项目名、密钥文件路径或访问令牌。不要把账本放进 Obsidian、公共仓库或共享给其他系统用户。价格缓存不含使用流水，删除或失去价格缓存不会令已写入的用量消失。升级前已经丢失的内存统计无法恢复。
+
+普通 Profile 的数据库在 `$DSH_PROFILE_DIR/dsh-google-one/usage/usage.sqlite3`。无 Profile 时回退到系统用户的数据目录，而非价格缓存目录。数据库同时保存用于生成身份摘要的随机密钥；备份时按私有数据处理。保留当日和前 29 个太平洋日，按模型和总行数设置上限。界面默认展示今天，不是历史账单浏览器。诊断时无需导出数据库或提交密钥。
+
+账本面向同一台机器的本地文件系统；文件系统不支持 SQLite 的 WAL 模式时只用内存并提示。多个 Host 可以同时记录用量；运行期间不要单独复制数据库主文件或删除旁边的 SQLite 日志文件。要备份，应先正常关闭所有使用它的 Host 再复制整个私有目录，或使用 SQLite 的一致性备份功能。
+
+Windows 仅使用本地用户的 `%LOCALAPPDATA%` 范围。位于该范围之外的本地 Profile 会映射到其中独立的匿名目录，不会把账本写进外置 Profile、共享路径或目录联接。
+
+若提示「仅内存」，先检查运行 Host 的系统用户能否写入该私有目录；不要改用共享存储或放宽为所有人可写。已经成功落盘的记录不会因此被删除。只在故障期间留在内存的增量不保证恢复；插件不会把不确定是否已提交的记录重放一次，避免重复计数。
 
 <a id="路径选择顺序"></a>
 
@@ -108,14 +121,16 @@ Host 直接使用 `authorized_user` 或 `service_account` JSON 换取令牌时�
 
 插件设置跟随 DSH 的「语言」设置：选择中文时显示简体中文，其他语言使用英文。切换语言不修改插件配置，也不清空草稿。自定义 DSH Client 组合须包含 `@deepseek-ai/dsh-client-locale` 才会加载该界面。
 
-Google One 设置页有 AI Studio 和 Vertex AI 两个页签，「共享网络设置」位于两页下方。AI Studio 直接显示读取到的目录，修改启用项或参数才需保存。Vertex AI 将新发现的候选合并到草稿，勾选后点顶部「保存」。未保存的凭据、项目、区域或代理变更会暂停受影响的目录或检查操作，保存后才能使用新的连接配置。
+Google One 设置页里，AI Studio 和 Vertex AI 共用一份草稿，「共享网络设置」位于两页下方；Antigravity ACP 独立保存。AI Studio 直接显示读取到的目录，修改启用项或参数才需应用。Vertex AI 将新发现的候选合并到草稿，核对后点顶部「应用 … 项更改」。只点「拉取模型」不会提交设置。未应用的凭据、项目、区域或代理变更会暂停受影响的目录或检查操作，不以旧连接的数据冒充新连接。
 
-两张模型表均支持搜索、启用与隐藏筛选。启用项排在前面，默认启用 Gemini 4 聊天型号，目录中仍提供的旧型号可自行开启。完整 ID、显示名与请求参数可在模型详情中查看或编辑。
+两张模型表采用与 Unified Router 相同的列表行：开关、显示名与模型 ID、上游默认摘要（上下文 · 输出 · 思考），以及「不在目录」「已改名」「自定义 …」标签。表头支持搜索，并可按全部、已启用、已隐藏、已自定义筛选；启用项排在前面，超过 15 个时分页。「恢复推荐」只清除手动开关，名称和参数保留。默认启用 Gemini 4 聊天型号，目录中仍提供的旧型号可自行开启。
 
-AI Studio 与 Vertex AI 在模型行的「参数」中显示实际映射模型的 Google GenerateContent 兼容性，文本输入和工具调用，以及已知的上游上下文和输出上限。可设置本地上下文预算、默认输出上限、最多 5 条停止序列，以及当前型号开放的思考深度或温度。保存沿用页面顶部的「保存」；「恢复参数默认」不更改名称、显示开关或模型映射。单次会话请求传入的输出、思考、温度或停止序列优先于对应默认值。
+模型行的「参数」默认收起，展开后可编辑显示名和官方模型 ID 映射，并显示实际映射模型的 Google GenerateContent 兼容性。本地上下文预算、默认输出上限和思考深度用分段按钮选择：首段「默认（上游值）」表示不覆盖，与默认同名的档位合并到首段；上下文和输出还可填任意自定义数值。另可设置温度（型号开放时）和最多 5 条停止序列。上游容量、思考档位和温度开关来自[能力表](../src/adapter/gemini-control-policy.ts)，两条路由共用，按实测记录来源；Vertex 发布商目录不返回这些参数。表外型号不显示容量和档位，只保留可编辑的自定义数值。编辑后在页面顶部应用更改；「恢复参数默认」不更改名称、显示开关或模型映射。单次会话请求传入的输出、思考、温度或停止序列优先于对应默认值。
 
-模型改动合并成一份 `modelOverrides` 保存；清空显示名或映射等于移除该字段。已保存但当前目录缺失的聊天模型仍会标注「不在目录」，可搜索或编辑。AI Studio 的键带 `aistudio-` 前缀、Vertex AI 带 `vertex-ai-` 前缀，各自只在对应页出现。Antigravity 家族的「即将下线」来自[官方下线记录](../src/adapter/model-retirement.ts)，与一般「旧版」分开。已过下线日的家族从列表移出，残留键随保存清理，可先撤销；未编辑的其他键保留。
+模型改动合并成一份 `modelOverrides` 保存；清空显示名或映射等于移除该字段。已保存但当前目录缺失的 AI Studio 模型仍会标注「不在目录」，可搜索、编辑，或在参数里用「清除残留设置」删除该键。AI Studio 的键带 `aistudio-` 前缀、Vertex AI 带 `vertex-ai-` 前缀，各自只在对应页出现。Antigravity 家族的「即将下线」来自[官方下线记录](../src/adapter/model-retirement.ts)，与一般「旧版」分开。已过下线日的家族从列表移出，残留键随保存清理，可先撤销；未编辑的其他键保留。
 
-有修改时，顶部保存栏显示待保存数量、撤销操作与冲突。已保存的路由开关决定是否注册，草稿开关显示「待保存启用」或「待保存关闭」。点击「查看 AI Studio 用量」或「查看 Vertex AI 用量与配额」才加载对应面板，收起或离开页签后停止该面板的定时读取。
+顶部「查看更改范围」列出本次要提交的字段和作用域，不显示字段值、代理地址、密钥或文件路径。「应用 … 项更改」按实际写入的顶层字段计数；逐模型覆盖是一项，其内可涉及两条路由。撤销仅丢弃设置草稿，不会撤回已写入的密钥。切换连接或关闭路由可能停止使用旧连接的生成请求；「已注册」只说明宿主注册了路由，不代表凭据或推理权限已经验证。
+
+AI Studio 仍在点「查看 AI Studio 用量」后才读取。已启用的 Vertex 则直接显示本机今日小计；「查看本地明细」按需展开。「刷新本地用量」不查云端配额、不取新价；「联网查配额」和「联网更新价格」只执行各自的联网请求。只有停留在此页时才定时读取本地统计。[用量与账单的区别](reference.md#用量配额与费用估算)
 
 不提供账户切换、删除目录条目或付费开关：停用只是不列入选择器，已知模型的显示名、上下文容量与路由仍保留。思考强度由 DSH 会话菜单选择，不在此维护第二份独立档位配置。只读 Profile 禁止修改；外部刷新不会覆盖未保存草稿，保存失败保留输入。

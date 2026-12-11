@@ -4,7 +4,7 @@
 
 ## 当前项目与 Antigravity 委派
 
-`0.3.0` 的设置页标题是 **Google One**。AI Studio 手动 key 直接写宿主凭据库，引用名和模型配置分别随设置草稿保存。Vertex AI 通过 `vertexAuthMode` 选择来源，客户端与 Host 保持相同的旧配置推断。只读来源状态与显式令牌检查共享 `agyVertex.authStatus`，输出限于来源、项目、区域、状态和脱敏提示。目录读取、路由注册和推理权限各自验证。
+`0.3.1` 的设置页标题是 **Google One**。AI Studio 手动 key 直接写宿主凭据库，引用名和模型配置分别随设置草稿保存。Vertex AI 通过 `vertexAuthMode` 选择来源，客户端与 Host 保持相同的旧配置推断。只读来源状态与显式令牌检查共享 `agyVertex.authStatus`，输出限于来源、项目、区域、状态和脱敏提示。目录读取、路由注册和推理权限各自验证。
 
 - `aistudio` 和 `vertex-ai` 是 DSH 模型 provider。Colab 与 Antigravity 子代理各自独立启停，默认关闭。模型参数、模型目录与设置总线仍限各自的 Gemini API 路由。
 - 「设置 → Google One → Antigravity ACP」管理 `google-one-antigravity` 组件本身的配置。ACP 草稿和保存与 Gemini API 分开。查看设置只需 Host 提供的组件配置，CLI 的安装、委派、额度读取仍由相应的工具调用触发。
@@ -100,7 +100,7 @@ npm 包名 `dsh-google-one`、provider ID `antigravity-acp` / `antigravity-proxy
 - [`src/vertex/adc.ts`](src/vertex/adc.ts) 负责 `auto`、`service-account`、`environment`、`gcloud` 四种鉴权方式。旧配置没有模式且已有密钥路径时沿用 `service-account`。显式文件和环境变量凭据必须保留选择的身份，所有获取到的访问令牌仅在 Host 中使用。[模式行为](docs/configuration.md#vertex-ai-凭据来源)
 - Vertex 403 由 [`adapter.ts`](src/vertex/adapter.ts) 的 `readForbiddenGate` 分类：`eligible paid billing account` 报「需要合格付费账单账号」，`aiplatform.endpoints.predict` 报「缺少 `roles/aiplatform.user`」，其余 403 保持通用文案；上游原话不进入错误消息。
 - ACP 与代理模式已于 0.1.0 整体移除（`acpEnabled` / `proxyMode` 等键不再被读取，残留在旧配置里会被忽略），插件只保留 AI Studio 与 Vertex AI 两条标准 API 路由。旧版含插件直接使用订阅凭据和把 Antigravity 用作 DSH 模型 provider 的路径；当前条款及新子代理设计见 README；`src/index.ts` 不再有 `syncModeRoutes` 的互斥仲裁。
-- AI Studio 本地计量只在 [Host 内存](src/aistudio/usage.ts) 保留，每个真实凭据隔离。网络边界为交给 HTTP 客户端的生成尝试，token 来自上游响应；`agyAistudio.usage` 读取本地快照。
+- [AI Studio](src/aistudio/usage.ts) 和 [Vertex](src/vertex/usage.ts) 的日汇总经[私有账本](src/runtime/usage-ledger.ts)按身份、派发日和模型保存；分钟窗口及限流详情不落盘。只在真正派发时计请求；累计回执按字段替换，缺字段不能冒充零。宿主 `outputTokens` 包含思考；Vertex 估价的正文和思考是互斥的分项，缓存输入另列。存储失败或部分单价缺失要标注，不能拿本地估算当已结算账单。
 - Colab 由 `dsh-google-one/colab` 导出，默认关闭。涉及执行、文件或运行时生命周期的工具先请求一次性审批，并绑定组件所配置的命名会话。Notebook 使用临时副本，下载文件作为附件返回。发现会话与余额查询可在尚未选定会话时进行。[配置与工具边界](docs/colab.md)
-- AI Studio 与 Vertex AI 可并存。按保存的设置注册路由。更改凭据来源、项目、区域或网络后，旧检查、目录和用量结果不能写回当前范围。用量面板展开后才发起读取。
+- AI Studio 与 Vertex AI 可并存。按已应用的设置注册路由。更改凭据来源、项目、区域或网络后，旧检查、目录和用量结果不能写回当前范围。AI Studio 用量按需展开；已启用的 Vertex 入页只读本地价格缓存和用量，云端配额与新价分别仅由对应按钮触发。草稿保存范围只列实际写入字段与作用域，不回显凭据、路径或代理地址。
 - 真实环境验收包括 Antigravity 登录后执行与桌面审批、新版 Vertex 四种来源在已授权项目上的端到端使用，以及 Colab 真实会话资源、文件传输和执行。历史上游验证、模拟测试与本地预览分开记录。[验证记录](docs/development.md)

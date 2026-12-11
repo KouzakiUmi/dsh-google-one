@@ -23,6 +23,7 @@ import { createLiveProxiedFetch } from '../runtime/proxied-fetch.js'
 import { ProxyConfigError, resolveHttpsProxy } from '../runtime/proxy-env.js'
 import { llmError } from '../runtime/llm-error.js'
 import { redactSensitiveText } from '../runtime/redact.js'
+import { UsageLedger } from '../runtime/usage-ledger.js'
 
 export const name = 'google-one-aistudio'
 export const inject = ['llm']
@@ -66,7 +67,11 @@ function mountAistudioRouter(ctx: Context, bus: AistudioSettingsBus, readCredent
     }
   })
 
+  const usageLedger = new UsageLedger()
+  ctx.effect(() => () => usageLedger.close())
   const adapter = new AistudioAdapter({
+    usageLedger,
+    credentialRef: () => bus.credentialRef(),
     credential: async () => {
       const revision = credentialRevision
       const service = readCredentials()

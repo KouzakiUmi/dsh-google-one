@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { writeFileSync } from 'node:fs'
-import { previewPage, writePreviewRuntime } from './preview-kit.mjs'
+import { portableVertexPreview, previewPage, writePreviewRuntime } from './preview-kit.mjs'
 
 const out = fileURLToPath(new URL('../.local-preview/', import.meta.url))
 writePreviewRuntime(join(out, 'runtime'))
@@ -11,6 +11,9 @@ for (const [name, scenario, tab, theme] of [
   ['settings-models', 'ready', 'aistudio', 'dark'],
   ['settings-vertex', 'ready', 'vertex', 'dark'],
   ['settings-vertex-light', 'ready', 'vertex', 'light'],
+  ['settings-vertex-first-run', 'fresh', 'vertex', 'light'],
+  ['settings-vertex-partial', 'partial', 'vertex', 'dark'],
+  ['settings-vertex-unpriced', 'unpriced', 'vertex', 'light'],
   ['settings-first-run', 'fresh', 'aistudio', 'light'],
   ['settings-error', 'failure', 'aistudio', 'dark'],
   ['settings-antigravity', 'ready', 'antigravity', 'dark'],
@@ -23,4 +26,5 @@ for (const [name, scenario, tab, theme] of [
 ]) {
   writeFileSync(join(out, name + '.html'), previewPage({ theme, cards: [{ scenario, tab }] }))
 }
+writeFileSync(join(out, 'google-one-settings-demo.html'), portableVertexPreview(join(out, 'runtime')))
 console.log('Interactive Google One settings previews are in .local-preview/.')

@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-subprocess'
 import { homedir } from 'node:os'
 import { createLiveProxiedFetch } from '../runtime/proxied-fetch.js'
 import { resolveHttpsProxy } from '../runtime/proxy-env.js'
+import { UsageLedger } from '../runtime/usage-ledger.js'
 import { describeVertexCredential, readVertexAccessToken, vertexCredentialErrorMessage, type VertexCredentialSource, type VertexAuthStatus } from './adc.js'
 import { VertexAdapter } from './adapter.js'
 import { isVertexLocation, isVertexProject, validVertexScope, VERTEX_PROVIDER_ID } from './endpoints.js'
@@ -38,15 +39,19 @@ function mount(ctx: Context): void {
   })
   const token = (signal: AbortSignal, onSource?: (source: VertexCredentialSource) => void) =>
     readVertexAccessToken(subprocess, signal, readProxy(), authHost(), { fetch, onSource })
-  const usageStore = new VertexUsageStore()
+  const ledger = new UsageLedger()
+  const usageStore = new VertexUsageStore(Date.now, ledger)
   const pricing = new VertexPricingService({ token, fetch, project: () => resolveVertexScope(settings.project(), settings.location()).project })
-  const usageIdentity = () => JSON.stringify([
-    settings.project()?.trim() ?? '',
-    settings.location()?.trim() ?? '',
-    settings.authMode?.() ?? '',
-    settings.serviceAccountKey?.() ?? '',
-  ])
-  const operationScope = () => JSON.stringify([usageIdentity(), settings.proxySettings(), settings.enabled()])
+  const usageIdentity = () => {
+    const host = authHost()
+    const { mode, source } = describeVertexCredential(host)
+    // Distinguish selected credential sources without opening credentials or tying the scope to an expiring token.
+    const locator = source === 'service-account' ? host.serviceAccountKey?.trim()
+      : source === 'environment' ? host.env.GOOGLE_APPLICATION_CREDENTIALS?.trim()
+        : host.env.CLOUDSDK_CONFIG?.trim() || (host.platform === 'win32' && host.env.APPDATA?.trim()) || host.home
+    return JSON.stringify([mode, source, locator ?? ''])
+  }
+  const operationScope = () => JSON.stringify([resolveVertexScope(settings.project(), settings.location()), usageIdentity(), settings.proxySettings(), settings.enabled()])
   let lastScope = operationScope()
   let inspection = new AbortController()
   async function authStatus(verify: boolean): Promise<VertexAuthStatus> {
@@ -65,13 +70,15 @@ function mount(ctx: Context): void {
         : vertexCredentialErrorMessage(error) ?? '无法验证 Vertex AI 凭据，请检查所选来源和宿主网络。' }
     }
   }
-  const adapter = new VertexAdapter({ settings, fetch, token, usage: usageStore, usageIdentity })
+  const adapter = new VertexAdapter({ settings, fetch, dispatch: fetch.dispatch, token, usage: usageStore, usageIdentity })
   const catalog = { models: () => adapter.discoverModels() }
   ctx.provide('antigravityVertexCatalog', catalog)
   const usage = {
     snapshot: () => {
-      const snapshot = usageStore.snapshot()
       const scope = resolveVertexScope(settings.project(), settings.location())
+      // Inherited host environment can change without a settings bus notification.
+      adapter.syncScope(scope)
+      const snapshot = usageStore.snapshot()
       const cost = pricing.estimate(snapshot, scope.location)
       return cost === undefined ? snapshot : { ...snapshot, cost }
     },
@@ -128,6 +135,7 @@ function mount(ctx: Context): void {
       unsubscribe()
       try { unregister?.() } finally {
         unregister = undefined
+        ledger.close()
         void fetch.close().catch(() => ctx.logger?.warn?.('antigravity-vertex-ai: 代理连接回收失败'))
       }
     }

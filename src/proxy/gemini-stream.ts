@@ -1,10 +1,9 @@
 /**
  * 端点无关的 Gemini 流式块组装与 finish/错误映射。
  *
- * 从代理 adapter 抽出的纯逻辑：上游 SSE 事件经 `parseProxyProviderEvent`（payload.ts）
- * 解析成 part 后，这里把 part 组装成 DSH 的 text / reasoning / tool-call 块并产出
- * StreamChunk。代理线（antigravity-proxy）与 AI Studio 线（aistudio）共用同一套组装与
- * 映射规则，差异只在措辞与生成 ID 前缀——经 {@link GeminiStreamLabels} 参数化，不复制逻辑。
+ * AI Studio 与 Vertex AI 共用同一套 SSE 解析与组装：把 part 组装为 DSH 的
+ * text / reasoning / tool-call 块，在请求内合并累计用量，再一次性产出 usage。
+ * 差异只在措辞与生成 ID 前缀——经 {@link GeminiStreamLabels} 参数化，不复制逻辑。
  *
  * 本模块不依赖 agy 线身份、OAuth 换发或代理传输：那些是各 adapter 自己的编排职责。
  */
@@ -12,8 +11,8 @@ import { randomUUID } from 'node:crypto'
 import { LlmError, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, ReplayEnvelope, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { llmError } from '../runtime/llm-error.js'
-import { parseProxyProviderEvent } from './gemini-parts.js'
-import type { ProxyProviderEvent, ProxyProviderPart } from './gemini-parts.js'
+import { normalizeGeminiUsage, parseProxyProviderEvent } from './gemini-parts.js'
+import type { GeminiUsageMetadata, ProxyProviderEvent, ProxyProviderPart } from './gemini-parts.js'
 import { iterateProxySse } from './transport.js'
 import type { BoundedReadOptions } from './transport.js'
 
@@ -179,6 +178,8 @@ export function createGeminiBlockAssembler(labels: GeminiStreamLabels): GeminiBl
 export interface GeminiStreamResult {
   finish?: string
   usage?: TokenUsage
+  /** Last reported value of each provider counter, even when no DSH usage chunk is possible. */
+  usageMetadata?: GeminiUsageMetadata
   eventError?: ProxyProviderEvent['error']
   states: BlockState[]
   sawDone: boolean
@@ -195,6 +196,8 @@ export interface GeminiStreamOptions {
   label: string
   /** Receive the bounded data frame before normalization, including partial usage and errors. */
   onEventData?: (data: string) => void
+  /** Inspect the cumulative snapshot as it arrives, including before a later transport failure. */
+  onUsageMetadata?: (metadata: GeminiUsageMetadata) => void
   /**
    * 流内 401/403/鉴权错误事件的钩子：代理线在此抛 ProxyTransportError 触发换发；
    * AI Studio 不传，错误事件落回 eventError 由 tail 映射成 AUTH/FORBIDDEN。
@@ -212,7 +215,7 @@ export async function* assembleGeminiStream(response: Response, options: GeminiS
   const { blocks, hasEmitted, label } = options
   const states: BlockState[] = []
   let current: BlockState | undefined
-  let usage: TokenUsage | undefined
+  let usageMetadata: GeminiUsageMetadata | undefined
   let finish: string | undefined
   let sawDone = false
   let eventError: ProxyProviderEvent['error']
@@ -226,6 +229,11 @@ export async function* assembleGeminiStream(response: Response, options: GeminiS
       if (hasEmitted.value) throw new LlmError(`${label}响应流在中途截断`, 'TRANSPORT', { cause: error })
       throw error
     }
+    if (event.usageMetadata !== undefined) {
+      // Each field is cumulative, not a delta. A later frame may report a different subset (or 0).
+      usageMetadata = { ...usageMetadata, ...event.usageMetadata }
+      options.onUsageMetadata?.(usageMetadata)
+    }
     if (event.error !== undefined) {
       eventError = event.error
       if (options.onAuthError !== undefined
@@ -234,7 +242,6 @@ export async function* assembleGeminiStream(response: Response, options: GeminiS
       }
       break
     }
-    if (event.usage !== undefined) usage = event.usage
     if (event.finish !== undefined) finish = event.finish
     for (const part of event.parts) {
       if (part.signatureOnly === true && current !== undefined) { current.signature = part.signature; continue }
@@ -272,6 +279,7 @@ export async function* assembleGeminiStream(response: Response, options: GeminiS
       if (eventError === undefined && !options.signal?.aborted) throw error
     }
   }
+  const usage = usageMetadata === undefined ? undefined : normalizeGeminiUsage(usageMetadata)
   if (usage !== undefined) yield { type: 'usage', usage }
-  return { finish, usage, eventError, states, sawDone }
+  return { finish, usage, usageMetadata, eventError, states, sawDone }
 }

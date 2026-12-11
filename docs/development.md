@@ -85,6 +85,40 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 | 订阅额度 | 逐次确认人工批准后通过 CLI 1.5.22+ 的 `usage --json` 取数。模拟旧版本、缺少额度、意外输出和包含用户标识的 JSON，检查不会执行 prompt、透传自由文本或泄露账号。 |
 | 真实账号与桌面 | 在独占测试账号和临时工作区，分别批准及拒绝一个需请求权限的文件改动，对照实际差异；取消进行中的任务，验证父 Agent 收到的终态。确认独立工具与 OAR 都将结果交回发起它的父 Agent。该项待实机验收。 |
 
+## 0.3.1：计量与存储回归
+
+只需临时 Profile、合成 SSE 回执、临时价格文件；不要使用真实 key、ADC、个人缓存或 Google API。除测试存储/恢复外，单独构造的适配器与计量对象使用内存。
+
+| 检查 | 关键预期 |
+|---|---|
+| 分帧与宿主契约 | 先报输入 12（其中缓存 4）、末帧只报输出 5，宿主应得未缓存输入 8、缓存读 4、输出 5。正文 2、思考 8 时宿主输出为 10，思考 8 是子集；不可证明的总量不补零。 |
+| 持久化与隔离 | 两个独立账本连接、重建组件、身份 A→B→A、缺回执和太平洋午夜前后：已写入的日汇总恢复且不串身份、不重复计数；分钟和 429 不当作持久历史。不可写路径须显式降级。 |
+| 费用与目录 | 成功请求之后再发一次无回执请求，之前已知的费用仍在；没有任何可定价分项时为未知，不是零。用模拟时钟和文件验证旧目录、强制刷新、失败保留与保存失败的提示；隔离测试不证明真实 SKU 匹配或实际扣款。 |
+
+参见[使用者看到的口径](reference.md#用量配额与费用估算)及[本地数据范围](configuration.md#本地计量数据)。
+
+2026-12-09 在隔离进程中，把本工作树编译的共享解析器输出交给本机 `0.2.3-alpha.4` 实际回合计量模块：模拟回执「输入 12（缓存 4）、输出 5、上游总计 17」得到未缓存输入 8、缓存读 4、输出 5、合计 17；「输入 10、正文 2、思考 8、上游总计 20」得到输出 10、思考子集 8、合计 20。没有安装改版，也没有调用 Google 账号。这是计量契约验证，不是正式账单对账或整机兼容声明。
+
+计量阶段的全量回归连续执行两轮：每轮 41 个测试文件、468 项通过，3 项仅 Windows 可执行的 ADC 文件用例跳过。类型检查、生产构建、npm 打包清单（202 个文件）及离线预览生成通过。[端到端复现](../tests/billing-flow.test.ts)覆盖分帧回执、一次 429、关闭并重新打开数据库、恢复已知费用与未知项、经过设置页协议校验的全过程。
+
+多进程追加验证：在 24 个全新临时数据库中交替启动 4／8 个独立进程，共 144 个进程写入 5,040 次合成请求、35,280 个输入 token；关闭后从磁盘重读全部相符，没有意外降级。另有用例验证另一个进程释放短暂写锁后，该笔增量仅保存一次；持锁一直不释放时，则保留仅内存提示且不会在后来重复入账。
+
+### 设置页首屏与操作边界
+
+1. 使用隔离的模拟 Host，切入已启用的 Vertex，核对页首的本机请求数和已知费用；先收起明细，再刷新本地用量和推进定时器。全程配额调用数、强制取价调用数都应为零。
+2. 分别点击两个联网按钮：一次配额查询不触发取价；取新价后应重新估算，但不触发配额查询。换范围、离开原页时丢弃迟到结果；不把旧价格、未知费用或仅内存历史显示为已确认的零。
+3. 跨两个模型页修改配置，展开更改范围，比对字段与实际提交；不能把密钥、代理地址或凭据路径写进摘要。核对只读、撤销、外部配置更新和独立的密钥/ACP 保存。
+
+手机端设计复核后补充：空日主标题优先说明「本机未记录到请求」，已知零金额只在次行；模型明细的费用列紧跟模型，横向区域可由键盘聚焦。宽度不超过 480 CSS 像素时，展开更改范围会解除置顶及内部滚动，核对清单和表单共用同一条滚动路径。这是样式规则和组件语义验证，不是已安装手机界面的像素实测。
+
+用量改动时在工作区验证：42 个测试文件，477 项通过，3 项 Windows 专用 ADC 测试跳过。类型检查、生产构建和 npm 包清单（202 个文件）通过；单文件演示与生产构建使用相同客户端，测试检查其中四个脚本与各自的哈希匹配，页面拒绝网络连接。未安装此次改版到运行中的宿主，未做新版手机真机画面或真实 Google 服务验收。
+
+## 0.3.1 模型列表与参数验证
+
+- 模型列表改版后：42 个测试文件，482 项通过，3 项 Windows 专用 ADC 测试跳过；类型检查、生产构建和 npm 包清单通过。新增用例覆盖默认摘要与自定义标签、参数展开、恢复推荐、Vertex 手动添加与移出、分页与「已自定义」筛选、残留设置清除。
+- 模型参数（2026-12-11 实测）：AI Studio `GET /v1beta/models` 读取容量；两条路由逐档发送 `thinkingLevel`、`temperature`、`maxOutputTokens` 65,536 / 65,537 的短请求。AI Studio 10 个 3.x / 4 型号全部完成；Vertex `global` 完成 4 Hydrogen、3.8 / 3.7 / 3.5 Flash、3.5 / 3.1 Flash-Lite、3.1 Pro Preview。4 Neon / Carbon 因项目缺合格付费账单（403）、4 Argon 因 429 未在 Vertex 复核，3.6 Flash 与 2.5 线在该项目 `global` 返回 404。结果写入 `src/adapter/gemini-control-policy.ts`。
+- 预览包 `0.3.1-preview.2` 已安装到本机 DSH Go 的 `web` Profile 并由插件管理器确认生效；新界面未做截图或 GUI 实机核对（本机无头 Chrome 超时，手机操控关闭）。
+
 ## 0.3.0 本地验证
 
 本版覆盖以下验收场景。使用隔离宿主或模拟响应的步骤不会消耗个人账号权益。
@@ -112,7 +146,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 | Vertex AI | `tests/vertex-adc.test.ts` 锁定凭据查找链顺序（显式 `vertexServiceAccountKey` → `GOOGLE_APPLICATION_CREDENTIALS` → gcloud 默认 `application_default_credentials.json` → `gcloud auth application-default print-access-token`）、`authorized_user` 换 refresh token、`service_account` 签 JWT 换断言、显式配置或环境变量凭据不可用时不切到默认 ADC、Windows 混合大小写环境键和 `%APPDATA%` 展开、带中文/空格/BOM 的密钥文件、token 不进日志；`tests/vertex-discovery.test.ts` 覆盖发布商目录读取与按位置裁剪；`tests/vertex-location-models.test.ts` 锁定 `global` / `us` / `eu` / 单区域候选表；`tests/vertex-adapter.test.ts` 覆盖 `x-goog-user-project` 头、403 的 billing / iam 分类、replay 归属与流式工具回填；`tests/vertex-router.test.ts` / `tests/vertex-remote.test.ts` 覆盖路由注册 / 注销与目录投影；`tests/vertex-usage.test.ts` 覆盖本地 token 计量、身份切换重置与 429 详情；`tests/vertex-pricing.test.ts` 覆盖 Billing Catalog SKU 解析、模型 ID / 区域变体匹配、重复分页与不完整估算；`tests/vertex-quota.test.ts` 验证项目选择、同模型跨区域区分、分页与采样异常。合成依赖。 |
 | 共享 Gemini 层 | `proxy/gemini-stream.ts` 的 SSE 迭代、块组装、usage / finish 与错误码映射由 AI Studio 与 Vertex 两侧测试共同覆盖；`proxy/transport.ts` 的生成流与普通响应预算有独立用例。 |
 | 模型目录策略 | `tests/model-catalog-policy.test.ts`（非聊天模态过滤、代际默认、显示名整理）、`tests/model-settings.test.ts`（默认关闭与显式启用优先、`modelOverrides` 规范化）、`tests/model-retirement.test.ts`（退役表家族键归一、档位 ID 命中、日期与迁移字段）。 |
-| 设置交互 | `tests/client-interaction.test.ts` 中仍有效的用例覆盖即时字段输入框一致性、逐模型 `modelOverrides` 编辑 / 搜索 / 启停筛选 / 保存回读 / 草稿 / 冲突 / 只读，以及 AI Studio / Vertex 专属页；已移除功能的旧用例待清理（见「测试」一行）。不替代真实宿主设置服务或 GUI 验收。 |
+| 设置交互 | `tests/client-interaction.test.ts` 中仍有效的用例覆盖即时字段输入框一致性、逐模型 `modelOverrides` 编辑 / 搜索 / 启停与已自定义筛选 / 分页 / 恢复推荐 / Vertex 手动添加与移出 / 残留设置清除 / 分段参数档位 / 保存回读 / 草稿 / 冲突 / 只读，以及 AI Studio / Vertex 专属页；已移除功能的旧用例待清理（见「测试」一行）。不替代真实宿主设置服务或 GUI 验收。 |
 | 客户端 i18n | `tests/client-i18n.test.ts` 覆盖字典完整性、占位符一致性与 `t()` 行为；未在安装后的桌面 GUI 验证语言切换。 |
 | Colab | `tests/colab.test.ts` 覆盖固定 argv、一次性审批、Notebook 临时副本、附件写入与退出边界；真实账号余额与 Notebook 远程执行未验收。 |
 | 代理（出网） | `tests/proxy-env.test.ts` 覆盖 HTTPS / ALL / HTTP 优先级、显式值覆盖及清空恢复、`NO_PROXY` 合并与 loopback；`tests/proxied-fetch.test.ts` 覆盖动态变更与清空、失败不直连、卸载释放、装载期非法地址不阻断插件。不是 Google 网络可达性保证。 |
@@ -129,7 +163,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 node scripts/preview-ui.mjs
 ```
 
-脚本在 `.local-preview/` 生成交互页面。`settings-first-run.html` 使用全新配置，`settings-error.html` 模拟服务失败，`settings-aistudio.html` 和 `settings-vertex.html` 使用已配置的数据，`settings-vertex-light.html` 使用浅色主题。`settings-models.html` 仍可作为 AI Studio 模型页入口。
+脚本在 `.local-preview/` 生成交互页面。要在手机上试新版 Vertex，直接打开单文件 `google-one-settings-demo.html`：它把真实客户端和模拟宿主装在一起，不用启动服务器，演示按钮不连接 Google，也不修改 Profile，请勿输入真实密钥。`settings-vertex-first-run.html`、`settings-vertex-partial.html` 和 `settings-vertex-unpriced.html` 分别提供首次接入、部分估算和没有本地价目的场景。`settings-first-run.html` / `settings-error.html` 是 AI Studio 的首次和失败场景，`settings-vertex-light.html` 可比对浅色主题。
 
 `settings-antigravity-first-run.html` 显示默认关闭的 ACP 组件。`settings-antigravity.html` 和 `settings-antigravity-oar.html` 分别显示独立工具与仅 OAR 的配置。其余四个 ACP 预览分别覆盖所有者只读、访客、组件缺失和宿主管理服务不可用。访客看不到宿主 CLI 路径。浏览器验证在 360 与 760 像素宽度切换中英文和深浅主题，共检查 56 种组合。
 

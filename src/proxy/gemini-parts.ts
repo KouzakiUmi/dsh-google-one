@@ -25,9 +25,18 @@ export interface ProxyProviderPart {
 
 export interface ProxyProviderEvent {
   parts: readonly ProxyProviderPart[]
-  usage?: TokenUsage
+  usageMetadata?: GeminiUsageMetadata
   finish?: string
   error?: { status?: number; code?: string; contextWindowExceeded?: boolean; message?: string }
+}
+
+/** Sparse cumulative counters from Google. Missing is distinct from an explicit zero. */
+export interface GeminiUsageMetadata {
+  readonly promptTokenCount?: number
+  readonly cachedContentTokenCount?: number
+  readonly candidatesTokenCount?: number
+  readonly thoughtsTokenCount?: number
+  readonly totalTokenCount?: number
 }
 
 const MAX_PROVIDER_PARTS = 4096
@@ -40,23 +49,18 @@ export function parseProxyProviderEvent(data: string, label = '代理模式'): P
     throw llmError(`${label}响应包含非法 JSON`, 'PROTOCOL_DRIFT')
   }
   if (!isRecord(value)) throw llmError(`${label}响应事件不是对象`, 'PROTOCOL_DRIFT')
-  if (isRecord(value.error)) return { parts: [], error: errorDetails(value.error) }
   const root = isRecord(value.response) ? value.response : value
-  if (isRecord(root.error)) return { parts: [], error: errorDetails(root.error) }
+  const usageMetadata = readGeminiUsageMetadata(root.usageMetadata ?? value.usageMetadata)
+  const error = isRecord(value.error) ? value.error : root.error
+  if (isRecord(error)) return { parts: [], usageMetadata, error: errorDetails(error) }
   const parts: ProxyProviderPart[] = []
   for (const part of findParts(root)) {
     const parsed = parsePart(part)
     if (parsed !== undefined) parts.push(parsed)
   }
-  const usage = parseUsage(root.usageMetadata ?? value.usageMetadata)
   const finish = findFinish(root)
-  return { parts, ...(usage === undefined ? {} : { usage }), ...(finish === undefined ? {} : { finish }) }
+  return { parts, usageMetadata, finish }
 }
-
-export function parseProxyUsage(value: unknown): TokenUsage | undefined {
-  return parseUsage(value)
-}
-
 
 function findParts(value: Record<string, unknown>): unknown[] {
   if (Array.isArray(value.parts)) return boundedParts(value.parts)
@@ -150,22 +154,51 @@ export function reportsContextWindowExceeded(value: Record<string, unknown>, dep
   return false
 }
 
-function parseUsage(value: unknown): TokenUsage | undefined {
+function readGeminiUsageMetadata(value: unknown): GeminiUsageMetadata | undefined {
   if (!isRecord(value)) return undefined
-  const input = count(value.promptTokenCount ?? value.inputTokenCount)
-  const output = count(value.candidatesTokenCount ?? value.outputTokenCount)
-  const reasoning = count(value.thoughtsTokenCount ?? value.reasoningTokenCount)
-  const cached = count(value.cachedContentTokenCount ?? value.cacheReadTokens)
-  const total = count(value.totalTokenCount ?? value.totalTokens)
-  if (input === undefined && output === undefined && reasoning === undefined && cached === undefined) return undefined
-  const knownTotal = Math.max(input ?? 0, cached ?? 0) + (output ?? 0) + (reasoning ?? 0)
+  const prompt = count(value.promptTokenCount) ?? count(value.inputTokenCount)
+  const cached = count(value.cachedContentTokenCount) ?? count(value.cacheReadTokens)
+  const candidates = count(value.candidatesTokenCount) ?? count(value.outputTokenCount)
+  const thoughts = count(value.thoughtsTokenCount) ?? count(value.reasoningTokenCount)
+  const total = count(value.totalTokenCount) ?? count(value.totalTokens)
+  if (prompt === undefined && cached === undefined && candidates === undefined && thoughts === undefined && total === undefined) return undefined
+  // Absent/invalid keys must not be spread over earlier counters in the stream.
   return {
-    inputTokens: Math.max(0, (input ?? 0) - (cached ?? 0)),
-    outputTokens: output ?? 0,
-    ...(cached === undefined ? {} : { cacheReadTokens: cached }),
-    ...(reasoning === undefined ? {} : { reasoningTokens: reasoning }),
-    ...(total === undefined || total < knownTotal ? {} : { totalTokens: total }),
+    ...(prompt === undefined ? {} : { promptTokenCount: prompt }),
+    ...(cached === undefined ? {} : { cachedContentTokenCount: cached }),
+    ...(candidates === undefined ? {} : { candidatesTokenCount: candidates }),
+    ...(thoughts === undefined ? {} : { thoughtsTokenCount: thoughts }),
+    ...(total === undefined ? {} : { totalTokenCount: total }),
   }
+}
+
+/** Provider totals can include additional categories. Never invent one from an incomplete split. */
+export function reliableGeminiTotal(metadata: GeminiUsageMetadata): number | undefined {
+  const { promptTokenCount = 0, cachedContentTokenCount = 0, candidatesTokenCount = 0, thoughtsTokenCount = 0, totalTokenCount } = metadata
+  // Prompt already includes cached input; even a cache-only observation is a known lower bound.
+  const minimum = Math.max(promptTokenCount, cachedContentTokenCount) + candidatesTokenCount + thoughtsTokenCount
+  return totalTokenCount !== undefined && totalTokenCount >= minimum ? totalTokenCount : undefined
+}
+
+/** DSH requires both buckets. A partial Google receipt is useful locally but is not a zero-filled TokenUsage. */
+export function normalizeGeminiUsage(metadata: GeminiUsageMetadata): TokenUsage | undefined {
+  const { promptTokenCount: prompt, candidatesTokenCount: candidates, cachedContentTokenCount: cached, thoughtsTokenCount: thoughts } = metadata
+  if (prompt === undefined || candidates === undefined || (cached !== undefined && cached > prompt)) return undefined
+  const outputTokens = candidates + (thoughts ?? 0)
+  if (!Number.isSafeInteger(prompt + outputTokens)) return undefined
+  const total = reliableGeminiTotal(metadata)
+  return {
+    inputTokens: prompt - (cached ?? 0),
+    outputTokens,
+    ...(cached === undefined ? {} : { cacheReadTokens: cached }),
+    ...(thoughts === undefined ? {} : { reasoningTokens: thoughts }),
+    ...(total === undefined ? {} : { totalTokens: total }),
+  }
+}
+
+export function parseProxyUsage(value: unknown): TokenUsage | undefined {
+  const metadata = readGeminiUsageMetadata(value)
+  return metadata === undefined ? undefined : normalizeGeminiUsage(metadata)
 }
 
 function count(value: unknown): number | undefined {

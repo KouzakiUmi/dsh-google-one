@@ -91,15 +91,32 @@ function parseResult(value: unknown): Result {
   throw new TypeError('Invalid AgYVertexModelsResult')
 }
 
+const count = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0
+const amount = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0
+const timestamp = (x: unknown): boolean => typeof x === 'string' && Number.isFinite(Date.parse(x))
+const model = (x: unknown): boolean => typeof x === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/u.test(x)
+
+function validCost(x: unknown): boolean {
+  return isRecord(x) && typeof x.currency === 'string' && /^[A-Z]{3}$/u.test(x.currency)
+    && (x.total === null || amount(x.total))
+    && Array.isArray(x.models) && x.models.length <= 130 && x.models.every(row => isRecord(row) && model(row.model) && amount(row.cost))
+    && Array.isArray(x.missing) && x.missing.length <= 130 && x.missing.every(model)
+    && (x.unreportedRequests === undefined || count(x.unreportedRequests))
+    && (x.unpricedCacheTokens === undefined || count(x.unpricedCacheTokens))
+    && (x.catalogStale === undefined || typeof x.catalogStale === 'boolean')
+    && (x.pricingFetchedAt === undefined || timestamp(x.pricingFetchedAt))
+}
+
 function parseUsageResult(value: unknown): VertexUsageResult {
-  const count = (x: unknown): x is number => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0
   const counts = (x: unknown): boolean => isRecord(x) && count(x.requests) && count(x.inputTokens) && count(x.outputTokens)
+    && (x.cacheReadTokens === undefined || count(x.cacheReadTokens))
     && count(x.reasoningTokens) && count(x.totalTokens) && count(x.reportedRequests) && x.reportedRequests <= x.requests
-  const model = (x: unknown): boolean => typeof x === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,255}$/u.test(x)
   const invalid = () => new TypeError('Invalid AgYVertexUsageResult')
   if (!isRecord(value)) throw invalid()
   if (value.status === 'unconfigured' || value.status === 'error') return { status: value.status }
   if (value.status !== 'ok' || typeof value.pacificDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(value.pacificDay)
+    || (value.storage !== undefined && value.storage !== 'persistent' && value.storage !== 'memory-only')
+    || (value.cost !== undefined && !validCost(value.cost))
     || typeof value.since !== 'string' || !Number.isFinite(Date.parse(value.since)) || !counts(value.minute) || !counts(value.today)
     || !Array.isArray(value.models) || value.models.length > 130
     || !value.models.every(x => isRecord(x) && model(x.model) && counts(x.minute) && counts(x.today))) throw invalid()
@@ -146,11 +163,16 @@ function parsePricingResult(value: unknown): VertexPricingResult {
     return { status: 'error', message: value.message }
   }
   if (value.status !== 'ok' || typeof value.fetchedAt !== 'string' || !Number.isFinite(Date.parse(value.fetchedAt))
-    || typeof value.currency !== 'string' || value.currency.length > 8 || (value.source !== 'catalog' && value.source !== 'cache')
+    || typeof value.currency !== 'string' || !/^[A-Z]{3}$/u.test(value.currency) || (value.source !== 'catalog' && value.source !== 'cache')
+    || (value.stale !== undefined && typeof value.stale !== 'boolean')
+    || (value.scopeLimited !== undefined && typeof value.scopeLimited !== 'boolean')
+    || (value.cacheWriteFailed !== undefined && typeof value.cacheWriteFailed !== 'boolean')
+    || (value.refreshError !== undefined && (typeof value.refreshError !== 'string' || value.refreshError.length > 500))
     || !isRecord(value.models)) throw invalid()
   for (const [key, pricing] of Object.entries(value.models)) {
-    if (key.length > 300 || !isRecord(pricing) || typeof pricing.inputPerMillion !== 'number' || !Number.isFinite(pricing.inputPerMillion)
-      || typeof pricing.outputPerMillion !== 'number' || !Number.isFinite(pricing.outputPerMillion)) throw invalid()
+    if (key.length > 300 || !isRecord(pricing)) throw invalid()
+    const rates = [pricing.inputPerMillion, pricing.outputPerMillion, pricing.thinkingOutputPerMillion]
+    if (!rates.every(rate => rate === undefined || amount(rate)) || !rates.some(rate => amount(rate) && rate > 0)) throw invalid()
   }
   return value as VertexPricingResult
 }

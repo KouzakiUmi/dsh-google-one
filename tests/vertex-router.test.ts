@@ -4,6 +4,9 @@ import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { expect, it, vi } from 'vitest'
 import * as row from '../src/vertex/index.js'
 import type { VertexSettingsBus } from '../src/vertex/settings-bus.js'
+import { useIsolatedProfile } from './helpers/isolated-profile.js'
+
+useIsolatedProfile()
 
 class NoProcess extends SubprocessRuntime {
   override resolveExecutable = vi.fn<SubprocessRuntime['resolveExecutable']>()

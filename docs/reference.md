@@ -10,7 +10,7 @@
 
 ### npm 包
 
-0.3.0 包含 Google One 设置页里的三个页签、Colab 工具和 Antigravity 子代理。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.3.0` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.3.0)
+0.3.1 包含 Google One 设置页里的三个页签、Colab 工具和 Antigravity 子代理，以及本机用量账本、改版的模型列表和实测补齐的模型参数。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.3.1` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.3.1)
 
 更新时请通过目标插件管理器或目标 CLI 只更新本包，可用 `plugin --help` 查看对应入口。
 
@@ -19,7 +19,7 @@
 从本版源码执行 `npm ci --ignore-scripts`、`npm run check` 和 `npm pack`。安装刚生成的 tarball，或在插件管理器中选择已取得的同版文件。[构建与清单验证](development.md#构建与本地打包)
 
 ```console
-dsh plugin --profile web add ./dsh-google-one-0.3.0.tgz
+dsh plugin --profile web add ./dsh-google-one-0.3.1.tgz
 ```
 
 示例使用公共 CLI 的 `web` Profile，文件名以实际打包结果为准。仓库的发布工作流将发布包上传到 npm。
@@ -41,7 +41,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.0.tgz
 
 ### 选择 Google 服务
 
-- **AI Studio** 使用宿主凭据库中的 Gemini API key。已有凭据会显示配置状态及宿主提供的掩码，新 key 通过「保存 key」立即写入。目录成功读取后，勾选模型并保存更改即可在启用的路由中选用。该页展开后显示本 Host 的本地用量和限流。[AI Studio 项目级限制](https://aistudio.google.com/rate-limit)
+- **AI Studio** 使用宿主凭据库中的 Gemini API key。已有凭据显示宿主提供的掩码；「保存密钥（立即生效）」直接写入凭据库，不需要再应用草稿，也不能用撤销草稿来还原密钥。成功读取目录后，选好模型并应用更改，即可在启用的路由中选用。展开「查看 AI Studio 用量」可看本 Host 的用量和限流。[AI Studio 项目级限制](https://aistudio.google.com/rate-limit)
 - **Vertex AI** 使用所选 Google Cloud 身份、项目和区域。保存配置后，可检查凭据并从 Model Garden 拉取发布商模型。新发现的候选会与已有模型合并到草稿，勾选并保存后可在 `vertex-ai` 路由选用。目录按位置过滤，生成还需项目已启用服务、有相应 IAM 权限并满足该模型的计费条件。[Vertex AI 鉴权](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/gcp-auth) · [Model Garden 发布商目录](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1beta1/publishers.models/list) · [生成位置](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/locations)
 - **Colab** 在插件页独立启用。先列出命名会话并查询余额，再把会话名填入组件配置。代码、Notebook、文件传输与运行时管理都使用该名称，对应的操作各自请求批准。[Colab 工具与示例](colab.md)
 - **Antigravity** 在「设置 → Google One → Antigravity ACP」中配置。独占本地 DSH 环境的用户可确认单用户使用、启用组件并保存。使用与 DSH 相同的系统用户在终端打开官方 `agy` 自行登录，再由父 Agent 用 `subagent_antigravity` 委派工作。已有 OAR 的部署可配置 `antigravity` 别名，指向同一子代理提供方。[启用、登录与 OAR 配置](antigravity.md)
@@ -62,17 +62,19 @@ dsh plugin --profile web add ./dsh-google-one-0.3.0.tgz
 
 首次配置可选「自动检测」。若需固定身份，直接选择服务账号 JSON 文件、宿主 `GOOGLE_APPLICATION_CREDENTIALS` 或 gcloud ADC。显式选择的来源失败时，按该来源排查。旧 Profile 若有服务账号路径、未设置模式，会继续按服务账号文件读取；未指定旧路径则使用自动模式。[完整来源表及迁移规则](configuration.md#vertex-ai-凭据来源)
 
-示例：开发机已有可用 gcloud ADC 时，选「gcloud ADC」，填项目、区域并保存。打开此页只读取选择结果；「检查凭据」会代你运行获取令牌的流程，客户端显示成功或失败。若使用环境变量凭据，运行 DSH 的进程必须能看到该变量。更换区域或凭据后，原来的检查结果和旧在途请求失效。
+示例：开发机已有可用 gcloud ADC 时，选「gcloud ADC」，填项目、区域并应用更改。打开凭据设置只确认所选来源，不主动换令牌；「检查凭据」才运行获取令牌的流程，并显示成功或失败。若使用环境变量凭据，运行 DSH 的进程必须能看到该变量。更换区域或凭据后，原来的检查结果和旧在途请求失效。
 
 ### 用量、配额与费用估算
 
-展开 Vertex AI 页的「查看 Vertex AI 用量与配额」后，面板读取三类信息。收起面板或离开 Vertex AI 页签即停止其定时读取。
+以下是 0.3.1 起的行为；0.3.0 不会保存重启前的日用量。启用 Vertex 并应用更改后，再进入该页，第一项就是本机今日请求和费用估算。「查看本地明细」可按模型核对，收起后仍保留首屏小计。「刷新本地用量」和页签可见时的定时读取都只查本地价格缓存和用量，不查云端配额、不下载新价。离开 Vertex 页签后停止该页的定时读取。
 
-- **本地用量**：按模型累计每次响应 `usageMetadata` 里的输入 / 输出 / 思考 token 与请求数，按太平洋日滚动（与 Google 计费日一致），每 30 秒自动刷新；Host 重启后归零。429 会记录配额指标、限额 ID 与限额值（如上游提供），以及建议等待时间。
-- **配额限额**：通过 Service Usage API（`consumerQuotaMetrics`）读取 `aiplatform.googleapis.com` 的每模型 RPM / TPM / 每日 token 限额，并读取该项目最近 1 小时内各时间序列的最新 Cloud Monitoring 采样。每条采样单独标注区域及时间，不是小时总量、剩余额度或跨项目合计。Google 未导出时以控制台为准。刷新失败时保留同一配置的上次成功结果。
-- **费用估算**：把本地累计 token 乘以 Billing Catalog 中 Vertex AI 的标准在线文本单价（服务 ID `C7E2-9256-1C43`）。缺少单价或上游 token 统计的模型不按零计入，合计不全时明确标为部分估算。估算值**不是账单**：不含批量 / 缓存 / Priority / Flex / 长上下文等价目，也不含合同折扣与汇率差异。价格目录首次获取需下载约一万条 SKU（可能耗时数分钟），之后在本机缓存 24 小时（`~/.cache/dsh-google-one/vertex-pricing.json`）。
+- **本地用量**：按请求发出时的太平洋日、当前范围和上游模型累计。回执可以分多帧到达：同一分项取最后一个已报告值（包括 0），缺省不覆盖前值。传给 DSH 的输出包含思考；估价时把普通输出、思考与缓存输入分开，不重复计价。跨午夜返回的请求仍记在派发日。日汇总在本地保存；最近一分钟窗口和最近一次 429 只在内存。本地存储不可用时仍可使用模型，面板会提示不能保证重启后恢复。
+- **配额限额**：只有点「联网查配额」才查询 Service Usage 和 Cloud Monitoring。前者列出项目每模型 RPM / TPM / 每日 token 限额，后者返回项目最近 1 小时内各时间序列的最新采样。它们不是小时总量、剩余额度或跨项目合计。未查询不会显示为零；同一配置下再次查询失败会保留上次成功结果。
+- **费用估算**：只计算有用量和相应标准在线文本单价的分项；一次 429、不完整回执或缺缓存价不会抹掉已有小计。若完全无法定价，面板提示费用未知，而非 0。估算按 Billing Catalog 目录价，不包括合同折扣、税费、汇率、批量等差异，**不是 Google 账单**。模型与调用位置必须匹配，不借用相近型号、预览版或其他区域的价格。思考费只用同范围的独立思考价，或目录明确包含思考的输出价；不确定时不计入小计。
 
-展开「查看 AI Studio 用量」可查看当前 key 由此 DSH Host 发出的生成尝试数、上游报告的输入 token 和最近一次 429。Host 重启会清空本地统计，服务端限额与项目账务请到 Google 控制台核对。[AI Studio 用量](https://aistudio.google.com/usage) · [项目限额](https://aistudio.google.com/rate-limit)
+「联网更新价格」只请求新目录并重算本机估算，不会顺带查配额。旧目录满 24 小时后仍可用于带过期提示的估算；刷新失败保留上次成功时间。取得新价格但未能保存到磁盘，也会单独标注。以上操作均不发送模型生成请求。
+
+展开「查看 AI Studio 用量」可查看当前实际 key 经本插件发出的尝试数、上游报告的原始输入 token（含缓存输入）和最近一次 429。它不是 DSH 的「未缓存输入」列，也不显示金额。在同一本地账本中切回同一 key 或重启可恢复已写入的当日统计；换 key 不会借用其他身份的数字。升级前从未保存的历史、其他机器的消费都不会自动补回。[AI Studio 用量](https://aistudio.google.com/usage) · [项目限额](https://aistudio.google.com/rate-limit)
 
 ## 模型目录与请求项
 
@@ -81,7 +83,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.0.tgz
 - AI Studio 目录实时发现（`GET /v1beta/models`，过滤 `supportedGenerationMethods` 含 `generateContent` 的文本模型并排除非聊天模态），容量取 `inputTokenLimit` / `outputTokenLimit`，不做 curated allowlist；目录键带 `aistudio-` 前缀。
 - Vertex AI 目录来自 Model Garden 发布商目录（按所选位置裁剪候选），目录键带 `vertex-ai-` 前缀；已有模型配置不会被拉取操作删除。
 - AI Studio 目录在 Host 内存缓存 5 分钟（按凭据隔离），设置页「刷新」可强制重取；凭据或引用名变化时旧缓存失效。Vertex AI 目录每次「拉取模型」实时读取发布商目录。缓存只含模型信息，不含凭据。
-- 设置页的模型列表支持搜索和启停筛选，可设置默认思考档位，并按需展开显示名与上游模型 ID 映射。停用不删除目录条目；映射或默认档位变化会使已有会话在下一轮按新路由请求。映射目标原样写入请求，未登记 ID 不会被静默改写。
+- 设置页的模型列表支持搜索、启停与已自定义筛选、分页和「恢复推荐」；行内显示上游默认摘要与自定义标签，「参数」展开显示名、上游模型 ID 映射和分段档位。停用不删除目录条目；映射或默认档位变化会使已有会话在下一轮按新路由请求。映射目标原样写入请求，未登记 ID 不会被静默改写。
 - 映射优先于家族 + 档位路由；没有映射时才按「显式选择 → 该模型默认档位 → 官方默认档位」决定最终模型。默认档位未被上游声明时退回官方默认，不指向不存在的选项。
 - 官方公告即将下线的家族（见 `src/adapter/model-retirement.ts`）在未显式配置时默认不列入选择器，下线日之前设置页保留条目与「即将下线」徽章，手动启用后恢复显示；下线日已过的家族移出设置页模型列表，其 `modelOverrides` 残留键随保存移除。目录里没有任何档位变体的家族 id **不声明**思考强度菜单（省略 `reasoning` 字段）：宿主把 `efforts: []` 判为非法元数据（`INVALID_MODEL_REASONING`）并使该模型不可用，空数组不等于「没有档位」。
 - 上下文容量不填猜测值：已知型号按 [`gemini-control-policy.ts`](../src/adapter/gemini-control-policy.ts) 的能力表声明（Gemini 4 系为 1,048,576），未知型号省略容量。宿主压缩引擎对无容量路由在模型切换 / 溢出恢复时直接报错，因此已知型号必须给出容量；未知型号不猜测。
@@ -118,7 +120,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.0.tgz
 | 限制 | 现状 | 绕过 / 处理 |
 |---|---|---|
 | AI Studio `INVALID_REPLAY_STATE` | 当前工具历史缺少 Google 思考签名，重试原请求无法补回。 | 重新发起一轮或新会话；插件不伪造入站签名。 |
-| 没有逐次计费 token | 上游只返回 `usageMetadata`，宿主拿不到本次会话的累计费用。 | 不估算、不伪造计费数字；用量以 Google Cloud 侧账单为准。 |
+| 有 token，但查不到实扣金额 | 模型回执返回的是用量，不是金额。 | Vertex 面板仅展示有证据的目录价小计；实际扣款以 Google Cloud 账单为准。 |
 | 模型可用性随 key / 项目而异 | 目录会列出对当前 key 或项目不可生成的模型（如 `gemini-2.5-flash` 对新用户停用，生成返回 404 并推荐可用型号）。 | 选择这类模型时 adapter 报可读的 404 上游原话；插件不做逐模型探测过滤，改选目录中可用的模型即可。 |
 | 思考档位按型号不同 | AI Studio 与 Vertex 的可用档位不同（`xhigh` 只在 AI Studio 的 Hydrogen / Neon 上）；2.5 线走整数 `thinkingBudget`，3.x 及以后走 `thinkingLevel` 枚举。 | 档位选项随实际映射型号收敛；不支持的档位报 `UNSUPPORTED_REASONING_EFFORT`，不静默降级。 |
 | 图片输入未接入 | 两条路由首期只声明文本输入。 | 图片块请求报 `UNSUPPORTED_MODALITY`；先把图片内容转成文本再发送。 |
@@ -140,7 +142,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.0.tgz
 | `AGY_INVALID_PROXY` / 代理相关失败（连接 Google 失败、目录读取超时） | 代理格式、出口或宿主环境继承问题 | 非法地址不阻断插件装载：直接在设置卡片修正 `proxyUrl` 后重载 Host。核对目标 Host 实际继承的环境。 |
 | `REQUEST_LIMIT` | 目录或生成响应超过传输预算 | 减少一次性拉取的模型数量；生成侧缩短输出。目录读取超限不会因为缩短聊天输出而改变。 |
 | `PROTOCOL_DRIFT` | 上游响应形态与协议预期不符（如文本模型返回媒体输出） | 记录上游 finishReason 与安全原因；改选文本对话型号。 |
-| AI Studio 的本地用量不完整 | 上游未返回 `usageMetadata`，或 Host 刚重启 | 面板从 Host 启动后按实际生成请求累积。缺少的历史统计无法补算。 |
+| 本地用量不完整 | 上游缺回执、切换身份／项目范围、旧版没有保存记录，或本地账本不可写 | 先核对当前范围和存储提示。缺失不是 0；恢复写入不能反推没有保存的历史。 |
 | Antigravity 订阅额度读取失败 | 官方 CLI 版本过旧、尚未登录，或未获得本次查询批准 | 在 DSH 所用系统用户下运行 `agy --version`。额度命令需要 1.5.22+。按提示在终端完成升级或登录，再明确请求刷新并批准 `antigravity_usage`。[子代理使用说明](antigravity.md) |
 
 异常失败会回收本次连接并保留可读错误；provider 不声明可安全重试错误码，避免宿主整步重放导致重复生成或工具调用。定位后由用户决定是否重试，不将错误掩盖为成功。

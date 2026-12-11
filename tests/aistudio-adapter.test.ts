@@ -136,7 +136,7 @@ describe('AI Studio 逐模型控制', () => {
     })
     expect((await adapter.discoverModels()).find(row => row.id === model)).toMatchObject({
       contextWindow: 200_000, contextWindowSource: 'observed', maxOutputTokens: 90_000,
-      compat: { protocol: 'google-generate-content', wireModel: 'gemini-4-neon', temperature: false, maxStopSequences: 5,
+      compat: { protocol: 'google-generate-content', wireModel: 'gemini-4-neon', temperature: true, maxStopSequences: 5,
         reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], protocolMaxOutputTokens: 65_536, upstreamContextWindow: 200_000 },
     })
 
@@ -147,7 +147,8 @@ describe('AI Studio 逐模型控制', () => {
     const writes = calls.filter(call => call.init?.method === 'POST')
     expect(writes.map(call => call.url)).toEqual([expect.stringContaining('/gemini-4-neon:'), expect.stringContaining('/gemini-4-argon:')])
     expect(writes.map(call => JSON.parse(String(call.init?.body)).generationConfig)).toEqual([
-      { maxOutputTokens: 4096, stopSequences: ['old-end'], thinkingConfig: { thinkingLevel: 'XHIGH', includeThoughts: true } },
+      // 4 Neon 实测接受 temperature，配置的默认温度随请求发送。
+      { maxOutputTokens: 4096, temperature: 0.2, stopSequences: ['old-end'], thinkingConfig: { thinkingLevel: 'XHIGH', includeThoughts: true } },
       { maxOutputTokens: 2048, thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true } },
     ])
   })
@@ -161,7 +162,8 @@ describe('AI Studio 逐模型控制', () => {
     await collect(adapter.stream({ ...options, model: 'aistudio-gemini-4-argon', reasoningEffort: ReasoningEffortId('low') }))
     expect(calls.map(call => JSON.parse(String(call.init?.body)).generationConfig)).toEqual([
       { maxOutputTokens: 1024, temperature: 0 },
-      { maxOutputTokens: 65_536, thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true } },
+      // 4 Argon 实测输出上限 32,768（AI Studio outputTokenLimit）。
+      { maxOutputTokens: 32_768, thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true } },
     ])
     await expect(collect(adapter.stream({ ...options, model: 'aistudio-gemini-4-argon', reasoningEffort: ReasoningEffortId('xhigh') })))
       .rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
@@ -459,8 +461,8 @@ describe('AI Studio 老模型的思考档位', () => {
     const configs = calls.filter(call => call.url.includes(':streamGenerateContent'))
       .map(call => JSON.parse(String(call.init?.body)).generationConfig)
     expect(configs).toEqual([
-      { thinkingConfig: { thinkingBudget: 24576, includeThoughts: true } },
-      { thinkingConfig: { thinkingBudget: 128, includeThoughts: true } },
+      { maxOutputTokens: 65_536, thinkingConfig: { thinkingBudget: 24576, includeThoughts: true } },
+      { maxOutputTokens: 65_536, thinkingConfig: { thinkingBudget: 128, includeThoughts: true } },
     ])
   })
 
@@ -468,6 +470,7 @@ describe('AI Studio 老模型的思考档位', () => {
     const { adapter, calls } = makeAdapter({ readSettings: () => ({ modelOverrides: { [model]: { enabled: true } } }) })
     await collect(adapter.stream(options))
     const generation = calls.find(call => call.url.includes(':streamGenerateContent'))
-    expect(JSON.parse(String(generation?.init?.body)).generationConfig).toBeUndefined()
+    // 容量已知后只带默认输出上限，不带思考字段。
+    expect(JSON.parse(String(generation?.init?.body)).generationConfig).toEqual({ maxOutputTokens: 65_536 })
   })
 })

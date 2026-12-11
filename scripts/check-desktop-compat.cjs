@@ -92,6 +92,8 @@ async function main() {
   }
   // The probe never loads the user's profile.
   process.env.DSH_HOME = path.join(scratch.path, 'profile')
+  if (process.platform === 'win32') process.env.LOCALAPPDATA = scratch.path
+  process.env.DSH_PROFILE_DIR = path.join(scratch.path, 'profile', 'profiles', 'fixture')
   process.env.AGY_ACP_HOME = path.join(scratch.path, 'install')
   delete process.env.GOOGLE_APPLICATION_CREDENTIALS
   process.env.CLOUDSDK_CONFIG = path.join(scratch.path, 'gcloud')

@@ -30,6 +30,7 @@ import { modelVisible, normalizeModelSettings } from '../adapter/model-settings.
 import { assembleGeminiStream, createGeminiBlockAssembler } from '../proxy/gemini-stream.js'
 import { ProxyTransportError, readProxyText } from '../proxy/transport.js'
 import { llmError } from '../runtime/llm-error.js'
+import type { UsageLedger } from '../runtime/usage-ledger.js'
 import type { ModelOverride } from '../settings.js'
 import { buildAistudioPayload } from './payload.js'
 import { aistudioModelInfos, parseAistudioModels, resolveAistudioModelInfo, resolveAistudioSelection, selectAistudioModel } from './discovery.js'
@@ -57,6 +58,11 @@ const HEADER_TIMEOUT_MS = 60_000
 export interface AistudioAdapterOptions {
   /** 按操作解析 API key（宿主 credentials 接缝）；未配置返回 undefined。 */
   credential: (signal?: AbortSignal) => Promise<string | undefined>
+  /** Never use a selected credential reference as a persisted model label. */
+  credentialRef?: () => string
+  /** Mount owns this ledger. Without one the adapter is entirely in memory. */
+  usageLedger?: UsageLedger
+  now?: () => number
   /** 代理感知 fetch（createLiveProxiedFetch）。 */
   fetch: typeof fetch
   dispatch?: (input: string, init: RequestInit, onDispatch: () => void) => Promise<Response>
@@ -71,10 +77,12 @@ interface PreparedAistudioRoute extends CredentialScope { controls: AistudioMode
 export class AistudioAdapter extends LlmAdapter {
   private catalog: AistudioCatalog | undefined
   private catalogVersion = 0
-  private readonly usage = new AistudioUsageStore()
+  private readonly usage: AistudioUsageStore
+  private readonly now: () => number
   private credentialVersion = 0
   private readSequence = 0
   private resolvedSequence = 0
+  private lastIdentityChangeAt = 0
   private activeDigest: string | undefined
   private credentialEpoch = 0
   private credentialAbort = new AbortController()
@@ -82,6 +90,8 @@ export class AistudioAdapter extends LlmAdapter {
 
   constructor(private readonly options: AistudioAdapterOptions) {
     super()
+    this.now = options.now ?? (() => Date.now())
+    this.usage = new AistudioUsageStore(this.now, options.usageLedger)
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
@@ -120,6 +130,7 @@ export class AistudioAdapter extends LlmAdapter {
 
   private rotateCredential(): void {
     this.credentialEpoch += 1
+    this.usage.invalidateAttempts()
     this.credentialAbort.abort()
     this.credentialAbort = new AbortController()
   }
@@ -210,21 +221,24 @@ export class AistudioAdapter extends LlmAdapter {
       }
       throw llmError('AI Studio 凭据读取失败', 'TRANSPORT')
     }
-    const digest = key === undefined ? undefined : this.usage.fingerprint(key)
-    if (signal?.aborted || version !== this.credentialVersion || (sequence < this.resolvedSequence && digest !== this.activeDigest)) {
+    const digest = key !== undefined && /^[\x21-\x7e]{1,4096}$/u.test(key) ? this.usage.fingerprint(key) : undefined
+    // A slow read for A must not become a new operation after newer reads observed A → B → A.
+    if (signal?.aborted || version !== this.credentialVersion
+      || (sequence < this.resolvedSequence && (sequence < this.lastIdentityChangeAt || digest !== this.activeDigest))) {
       throw llmError('AI Studio 请求已取消', 'CANCELLED')
     }
     if (sequence >= this.resolvedSequence) {
       this.resolvedSequence = sequence
       if (this.activeDigest !== digest) {
+        if (this.activeDigest !== undefined) this.lastIdentityChangeAt = sequence
         this.rotateCredential()
         this.invalidateModelCatalog()
       }
       this.activeDigest = digest
       this.usage.activate(digest)
     }
-    if (key === undefined || digest === undefined) throw llmError('AI Studio 未配置 API key；请在设置页填写凭据引用', 'AUTH')
-    if (!/^[\x21-\x7e]{1,4096}$/u.test(key)) throw llmError('AI Studio API key 格式无效；请检查凭据引用', 'AUTH')
+    if (key === undefined) throw llmError('AI Studio 未配置 API key；请在设置页填写凭据引用', 'AUTH')
+    if (digest === undefined) throw llmError('AI Studio API key 格式无效；请检查凭据引用', 'AUTH')
     return { key, digest, epoch: this.credentialEpoch }
   }
 
@@ -242,7 +256,7 @@ export class AistudioAdapter extends LlmAdapter {
     const auth = await this.readKey(signal)
     this.checkCatalogScope(auth, signal)
     const cached = this.catalogFor(auth)
-    if (!force && cached !== undefined && Date.now() < cached.expiresAt) return cached
+    if (!force && cached !== undefined && this.now() < cached.expiresAt) return cached
     try {
       return await this.fetchCatalog(auth, signal)
     } catch (error) {
@@ -282,7 +296,7 @@ export class AistudioAdapter extends LlmAdapter {
       try {
         const url = aistudioModelsUrl(pageToken)
         const response = this.options.dispatch !== undefined ? await this.options.dispatch(url, init, check) : await this.options.fetch(url, init)
-        if (!response.ok) throw aistudioStatusError(response.status, (await readAistudioError(response, key, Date.now(), requestSignal)).detail)
+        if (!response.ok) throw aistudioStatusError(response.status, (await readAistudioError(response, key, this.now(), requestSignal)).detail)
         raw = await readBoundedJson(response, requestSignal)
       } catch (error) {
         check()
@@ -299,7 +313,7 @@ export class AistudioAdapter extends LlmAdapter {
       pages += 1
     } while (pageToken !== undefined && pages < MAX_CATALOG_PAGES && models.size < MAX_CATALOG_MODELS)
     check()
-    const catalog = { models, nonChatIds, digest, epoch, expiresAt: Date.now() + CATALOG_TTL_MS }
+    const catalog = { models, nonChatIds, digest, epoch, expiresAt: this.now() + CATALOG_TTL_MS }
     this.catalog = catalog
     return catalog
   }
@@ -323,7 +337,9 @@ export class AistudioAdapter extends LlmAdapter {
     let attempt: ReturnType<AistudioUsageStore['start']>
     const onDispatch = () => {
       if (epoch !== this.credentialEpoch) throw llmError('AI Studio 凭据已变更', 'CANCELLED')
-      attempt = this.usage.start(digest, wireModel.includes(key) ? null : wireModel)
+      const ref = this.options.credentialRef?.()
+      const safeModel = wireModel.includes(key) || (ref && wireModel.includes(ref)) ? null : wireModel
+      attempt = this.usage.start(digest, safeModel)
     }
     const url = aistudioStreamUrl(wireModel)
     const init: RequestInit = {
@@ -349,19 +365,19 @@ export class AistudioAdapter extends LlmAdapter {
       return
     }
     if (!response.ok) {
-      const at = Date.now()
+      const at = this.now()
       const observation = await readAistudioError(response, key, at, signal)
       if (signal.aborted) { yield finishChunk('aborted', 'CANCELLED'); return }
       if (response.status === 429 && attempt !== undefined) this.usage.record429(attempt, 'http', observation.rateLimit, at)
       throw aistudioStatusError(response.status, observation.detail)
     }
-    try { yield* this.streamResponse(response, { ...options, signal }, hasEmitted, wireModel, attempt) } catch (error) {
+    try { yield* this.streamResponse(response, { ...options, signal }, hasEmitted, wireModel, attempt, key) } catch (error) {
       if (signal.aborted) { yield finishChunk('aborted', 'CANCELLED'); return }
       throw toAistudioError(error, key)
     }
   }
 
-  private async *streamResponse(response: Response, options: AdapterRequestOptions, hasEmitted: { value: boolean }, wireModel: string, attempt: ReturnType<AistudioUsageStore['start']>): AsyncGenerator<StreamChunk, boolean> {
+  private async *streamResponse(response: Response, options: AdapterRequestOptions, hasEmitted: { value: boolean }, wireModel: string, attempt: ReturnType<AistudioUsageStore['start']>, key: string): AsyncGenerator<StreamChunk, boolean> {
     let limitedFrame = false
     const { finish, eventError, states, sawDone } = yield* assembleGeminiStream(response, {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -376,7 +392,8 @@ export class AistudioAdapter extends LlmAdapter {
       hasEmitted,
       label: 'AI Studio',
       onEventData: (data: string) => {
-        const { input, limited } = inspectAistudioEvent(data)
+        if (options.signal?.aborted) return
+        const { input, limited } = inspectAistudioEvent(data, key)
         limitedFrame ||= limited !== undefined
         if (attempt === undefined) return
         if (input !== undefined) this.usage.reportInput(attempt, input)

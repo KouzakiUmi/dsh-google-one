@@ -7,7 +7,8 @@ assert.equal(report?.name, manifest.name)
 assert.equal(report?.version, manifest.version)
 
 const files = new Set(report.files.map(({ path }) => path))
-const expected = new Set(['package.json', 'README.md', 'LICENSE', 'docs/antigravity.md', 'docs/colab.md', 'scripts/migrate-profile.mjs', manifest.main, manifest.types, manifest.dsh.bundle.patch])
+const expected = new Set(['package.json', 'README.md', 'LICENSE', 'docs/antigravity.md', 'docs/colab.md', 'scripts/migrate-profile.mjs',
+  'dist/runtime/usage-ledger.js', 'dist/vertex/pricing.js', manifest.main, manifest.types, manifest.dsh.bundle.patch])
 const componentTitles = new Map([['.', 'Google One'], ['./aistudio', 'AI Studio'], ['./vertex', 'Vertex AI'], ['./colab', 'Google Colab'], ['./antigravity', 'Antigravity ACP']])
 for (const [component, title] of componentTitles) {
   const localeExport = component + '/locale/*.json'
