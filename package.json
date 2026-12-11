@@ -40,7 +40,8 @@
     "./antigravity/locale/*.json": "./locale/antigravity/*.json"
   },
   "engines": {
-    "node": ">=22.19"
+    "node": ">=22.19",
+    "dsh": ">=0.2.2-rc.1 <0.3.1-0"
   },
   "dsh": {
     "bundle": {
