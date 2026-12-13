@@ -1,11 +1,10 @@
 /**
  * 诊断文本脱敏（纯函数，无 IO）。
  *
- * 为什么需要：官方 `agy_acp_server` 会把**完整的 Google OAuth 授权 URL** 打到
- * stderr，其中含 `state`、`code_challenge`、`code_verifier` 等本次登录流程的
- * 一次性凭据片段。宿主 `subprocess` 以 collect 模式收 stderr，而插件此前把
- * stderr 尾部直接拼进 `LlmError.message`，再经 `normalizeLlmFailure` 进入
- * finish chunk —— 于是授权 URL 会出现在用户界面、agent 日志与任何下游日志里。
+ * 为什么需要：上游错误文本或子进程 stderr 可能携带**完整的 Google OAuth
+ * 授权 URL**，其中含 `state`、`code_challenge`、`code_verifier` 等一次性
+ * 凭据片段。这些文本会拼进错误消息并进入用户界面、agent 日志与任何下游
+ * 日志，因此出插件前先做结构化脱敏。
  *
  * 策略：只做**结构化、可证明**的替换，不做关键词猜测：
  * 1. URL userinfo（`scheme://user:pass@host`）→ `scheme://***@`；
@@ -71,16 +70,4 @@ export function redactSensitiveText(text: string | undefined | null): string {
     .replace(SENSITIVE_QUERY_PARAM, `$1${MASK}`)
     .replace(BARE_SENSITIVE_PAIR, `$1$2${MASK}`)
     .replace(BEARER_TOKEN, `$1${MASK}`)
-}
-
-/**
- * 把「等了很久还没拿到登录结果」翻译成人能行动的提示。
- *
- * 官方 stderr 在等待授权时的关键行是 `Launching browser login flow...`；其余部分
- * 对用户无意义且含凭据片段，因此只回传这一行加固定指引。
- */
-export function describeAuthWait(text: string | undefined | null): string | undefined {
-  const body = text ?? ''
-  if (!/launching browser login flow/i.test(body)) return undefined
-  return '官方进程已打开 Google 登录页，请在浏览器里完成授权；完成后本轮会自动继续。'
 }

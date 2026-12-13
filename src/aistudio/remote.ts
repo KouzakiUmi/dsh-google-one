@@ -2,10 +2,10 @@
  * AI Studio remote：把模型目录、手动 API key 写入与掩码状态经 Typert Gateway 暴露
  * 给浏览器端设置页 AI Studio Tab（`remote.agyAistudio.models / setKey / keyStatus`）。
  *
- * 接线手法与额度 remote 同构（`quota-remote.ts`）：Service 继承 `TypertRemoteService`，
- * invocations 描述符按 `@deepseek-ai/dsh-typert-protocol` 实际类型书写。一个包只注册
- * 一次 Host contribution，故本文件的 `AGY_AISTUDIO_INVOCATIONS` 由 `registerAgYQuotaRemote`
- * 合并进同一 contribution（service 名 `agyAistudio` 与 `agyQuota` / `agyProxyAccount` 并列）。
+ * Service 继承 `TypertRemoteService`，invocations 描述符按
+ * `@deepseek-ai/dsh-typert-protocol` 实际类型书写。一个包只注册一次 Host
+ * contribution，故本文件的 `AGY_AISTUDIO_INVOCATIONS` 由 `src/index.ts`
+ * 合并进同一 contribution（service 名 `agyAistudio` 与 `agyVertex` 并列）。
  *
  * key 安全（设计稿 §8）：`setKey` 只写不回显（`credentials.set`），`keyStatus` 只返回
  * `describe` 的掩码预览与可写性，绝不返回全值；key 不进设置文档 / 日志 / 客户端响应。
@@ -23,7 +23,7 @@ import { isRecord, redactAistudioError } from './response-observation.js'
 import type { AistudioUsageResult } from './usage.js'
 
 export const PACKAGE_NAME = 'dsh-google-one'
-/** Typert service / wire namespace（与 agyQuota / agyProxyAccount 并列）。 */
+/** Typert service / wire namespace（与 agyVertex 并列）。 */
 export const AGY_AISTUDIO_SERVICE = 'agyAistudio'
 
 /** models 请求体；force 绕过目录缓存。 */

@@ -1,10 +1,10 @@
 # AI Studio 独立 provider 设计
 
-> 本页保留 AI Studio 首期设计及上游验证记录。0.1.54 还加入本地用量面板，并与 Vertex AI 共享标准 Gemini 请求构造；当前设置见[配置参考](configuration.md#配置清单)。实现演进见 §10，真实 API 验证见 §11。
+> **历史设计与验证记录。** 本页描述 AI Studio 首期方案、当时的实现（§10）与上游实测（§11）。旧 ACP 模型路由和 OAuth 代理路由已在 0.1.0 移除；0.3.0 另行引入的 Antigravity ACP 子代理在 0.4.0 移除。两次变更针对不同功能。当前设置页仅有 AI Studio 与 Vertex AI 两个页签，见[配置参考](configuration.md#配置清单)和[更新记录](changelog.md)。
 
 ## 1. 结论先行
 
-AI Studio（Gemini API，`generativelanguage.googleapis.com`）应作为本 bundle 的**第三个组件行**，provider id 暂定 `aistudio`，与 `antigravity-acp`、`antigravity-proxy` 并列，注册到 DSH 模型选择器。它是一个「用户自备 API key 的独立路由」，与 agy CLI 的 OAuth 登录态完全解耦。
+首期方案将 AI Studio（Gemini API，`generativelanguage.googleapis.com`）设计为当时 bundle 的**第三个组件行**，provider id 暂定 `aistudio`，与当时的 `antigravity-acp`、`antigravity-proxy` 并列，注册到 DSH 模型选择器。用户自备 API key，路由不依赖 agy CLI 的 OAuth 登录态。
 
 **为什么不放进 `src/features/`**：features 框架只暴露 `registerTool`（让当前模型调用工具），不暴露 `registerAdapter`（注册新的 provider 路由）。AI Studio 是让用户在选择器里选它作为模型来源，本质是新 adapter 路由，不是工具——所以不适合塞进 features 的工具挂载框架。它复用 features 同套「模块化、用户手动开启」的产品语义，但技术形态是独立组件行。
 
@@ -14,7 +14,7 @@ AI Studio（Gemini API，`generativelanguage.googleapis.com`）应作为本 bund
 
 Gemini 家族的 REST schema 同源，代理适配器的**解析层可复用**：
 
-| 维度 | agy 代理线（现有） | AI Studio（新增） |
+| 维度 | agy 代理线（当时已有） | AI Studio（首期方案） |
 |---|---|---|
 | 端点 origin | `daily-cloudcode-pa.googleapis.com` | `generativelanguage.googleapis.com` |
 | 鉴权 | OAuth Bearer（agy CLI 登录态） | API key，经 URL 查询参数 `?key=` |
@@ -34,9 +34,9 @@ Gemini 家族的 REST schema 同源，代理适配器的**解析层可复用**�
 
 ```
 bundle
-├── llm-antigravity-acp        (宿主行，现有)
+├── llm-antigravity-acp        (当时的宿主行)
 │   └── provide: antigravityProxyAuth / antigravityProxyMode / 附件 / tools
-├── antigravity-proxy-router   (代理行，现有)
+├── antigravity-proxy-router   (当时的代理行)
 │   └── registerAdapter([antigravity-proxy])
 └── antigravity-aistudio-router  (新增，独立行)
     └── registerAdapter([aistudio])
@@ -103,16 +103,16 @@ AI Studio API key 是用户私密凭据，不能明文存进 `settings.ts`（会
 5. 文档 + 测试：changelog / configuration / reference / development；client-loader 一致性锁定；解析层抽取的回归测试。
 6. 真实 key 端到端验证（需用户提供有效 key 或授权跑一次探针）。
 
-## 10. 实现与本稿的偏差（已落地）
+## 10. 首期实现与本稿的偏差（历史记录）
 
 1. **未抽取 `gemini-payload.ts`（§4.2）**：代理 `mapMessage` 与 agy 线身份深度交织（`compatibleProxyReplayState` 家族判定、`proxyModelFamily==='claude'` 特例、`SKIP_THOUGHT_SIGNATURE` 哨兵、`readProxyImage` offload、「代理模式」文案），抽共享内层会把这些 agy 语义带进 AI Studio。改为：只抽取端点无关的**流解析层** `src/proxy/gemini-stream.ts`（`assembleGeminiStream` 生成器 + `createGeminiBlockAssembler` 工厂 + finish/错误码映射），代理与 AI Studio 同消费；AI Studio 写**自己的**标准 Gemini REST payload 构造器 `src/aistudio/payload.ts`（保留真实 `thoughtSignature`，无 agy 哨兵 / Claude / offload），只复用纯函数 `buildProxyFunctionDeclarations`（工具 schema 净化）与 `reportsContextWindowExceeded`。`parseProxyProviderEvent` 参数化错误标签（默认「代理模式」）。
 2. **鉴权用 `x-goog-api-key` 头，而非 `?key=` 查询参数（§2 / §6）**：key 绝不进 URL / 日志，直接满足 §8 脱敏要求；探针需核实头鉴权被上游接受（标准 Gemini API 支持该头）。
 3. **端点白名单风险已消解（§8）**：`createLiveProxiedFetch`（`pluginFetch`）只做代理路由、**无端点白名单**；白名单只存在于代理线身份传输层 `wire-identity.ts`。AI Studio 用普通代理感知 fetch，不经固定头序传输层，无需扩展白名单。
 4. **凭据方案 A 落地（§5）**：`ctx.credentials`（`@deepseek-ai/dsh-credentials` 的 `CredentialProvider`）按操作 `resolve(credentialRef(name))`；设置存引用名 `aistudioCredentialRef`（默认 `AISTUDIO_API_KEY`）。credentials 服务经 `ctx.inject(['credentials'])` 可选注入，缺席时解析返回 undefined → adapter 报 AUTH 可读态（不静默注册可用模型）。
-5. **注册语义（§3 / §6）**：路由按 `aistudioEnabled` 注册（与代理行按 `proxyMode` 注册同构）；「key 缺失不注册任何模型」体现为目录空 / listModels 报 AUTH，路由仍在册以便设置页显示可读状态。AI Studio 是独立第三路由，**不进** ACP / 代理互斥模式总线，自有设置总线 `antigravityAistudioSettings`（`src/aistudio/settings-bus.ts`）。
-6. **设置页模型编辑器（§7）**：`belongsToMode` 排除 `aistudio-` 键，使其不泄漏进 ACP / 代理二元编辑器；该路由的 `modelOverrides` 键由 adapter 经 `readSettings` 自行消费。**已落地专属 AI Studio Tab**（设置页第五个分页，位于「模型」与「额度」之间）：独立开关 + 引用名、手动 API key 输入（密码框，经 `agyAistudio.setKey` 写宿主 credentials，只写不回显）、专属模型表（`aistudioModelRows` 从实时目录 + `aistudio-` 覆盖键建行，复用 `ModelOverrideList` 但隐藏思考档列，档位在「参数」内按映射型号给出）。模型表与 ACP / 代理共用 `editOverride` / 草稿保存路径，`aistudio-` 键随整份 `modelOverrides` 保存。默认启用口径为「只开 4」：仅 Gemini 4 系默认进选择器，其余代际 / 非 Gemini 默认关闭（目录保留、可显式启用），host [`endpoints.ts`](../src/aistudio/endpoints.ts) `aistudioDefaultEnabled` 与 client 内置同口径函数由测试锁定；仅改显示名不会把默认关闭模型误启用（`normalizeModelSettings` 缺省 enabled 交给链路谓词）。模型表启用项置顶（稳定排序，镜像 Unified）。非聊天模态（音乐/TTS/图像/视频）在发现层过滤、不进文本选择器，其单独调用接口另立任务。
+5. **注册语义（§3 / §6）**：首期路由按 `aistudioEnabled` 注册。缺少 key 时目录为空或 `listModels` 报 AUTH，路由仍在册，便于设置页显示状态。当时的第三条路由 AI Studio 使用独立设置总线 `antigravityAistudioSettings`（`src/aistudio/settings-bus.ts`），不参与旧 ACP 与代理路由的互斥切换。
+6. **设置页模型编辑器（§7）**：当时的 `belongsToMode` 将 `aistudio-` 键排除在旧 ACP / 代理编辑器之外，由 adapter 经 `readSettings` 自行读取。首期 AI Studio 页签位于当时的「模型」和「额度」之间，包含独立开关、引用名、手动 API key 输入（密码框，经 `agyAistudio.setKey` 写宿主 credentials，只写不回显）及专属模型表。`aistudioModelRows` 从实时目录和 `aistudio-` 覆盖键建行，复用 `ModelOverrideList`，隐藏思考档列，在「参数」内按映射型号显示档位。当时模型表与 ACP / 代理共用 `editOverride` 和草稿保存路径，`aistudio-` 键随整份 `modelOverrides` 保存。默认只启用 Gemini 4 系，其余聊天型号保留在目录中供手动启用。测试核对了 Host 的 [`aistudioDefaultEnabled`](../src/aistudio/endpoints.ts) 与客户端的默认规则；仅改显示名不会启用默认关闭的模型。模型表将启用项置顶，非聊天模态在发现层过滤。
 7. **思考档位（§7）**：3.x 及以后发送 `thinkingLevel` 枚举；2.5 线映射为官方边界内的整数 `thinkingBudget`（Pro 128 / 8192 / 32768，Flash 与 Flash-Lite 512 / 8192 / 24576），不选档位时不带该字段。响应里的 reasoning 块仍正常渲染。
-8. **设置控制 remote（§7 扩展）**：新增 `agyAistudio` 命名空间（[`src/aistudio/remote.ts`](../src/aistudio/remote.ts)，`AgYAistudioService`），三方法 `models`（force 透传 `adapter.discoverModels`，投影设置页字段）/ `setKey`（trim 后经 `credentials.set(credentialRef(ref), value)` 写入，结果只 `{status}` 不回显值）/ `keyStatus`（`credentials.describe` 掩码视图，绝不返回全值）。描述符合并进**同一个** Host Typert contribution（[`quota-remote.ts`](../src/quota/quota-remote.ts) 的 invocations 数组）与客户端单次 `$mount`，不新增 package-face。key 全程不进设置明文 / 日志 / 客户端响应，错误经 `redactSensitiveText` 脱敏；凭据服务缺席或引用名无效时报可读 error。
+8. **设置控制 remote（§7 扩展）**：新增 `agyAistudio` 命名空间（[`src/aistudio/remote.ts`](../src/aistudio/remote.ts)，`AgYAistudioService`），三方法 `models`（force 透传 `adapter.discoverModels`，投影设置页字段）/ `setKey`（trim 后经 `credentials.set(credentialRef(ref), value)` 写入，结果只 `{status}` 不回显值）/ `keyStatus`（`credentials.describe` 掩码视图，绝不返回全值）。描述符当时合并进**同一个** Host Typert contribution（[历史版 `quota-remote.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/d639e1c6a9547a48ed5a8ee21baba9614d73cc67/src/quota/quota-remote.ts) 的 invocations 数组）与客户端单次 `$mount`，不新增 package-face。key 全程不进设置明文 / 日志 / 客户端响应，错误经 `redactSensitiveText` 脱敏；凭据服务缺席或引用名无效时报可读 error。
 
 ## 11. 真实 key 探针核实结论（2026-11-27）
 

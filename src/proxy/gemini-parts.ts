@@ -42,7 +42,7 @@ export interface GeminiUsageMetadata {
 const MAX_PROVIDER_PARTS = 4096
 
 /** 解析一条 SSE data（兼容 `)]}'` 前缀与多种响应包裹形态）；label 参数化错误措辞。 */
-export function parseProxyProviderEvent(data: string, label = '代理模式'): ProxyProviderEvent {
+export function parseProxyProviderEvent(data: string, label = '上游'): ProxyProviderEvent {
   const normalized = data.trim().replace(/^\)\]\}'(?:\r?\n)?/u, '')
   let value: unknown
   try { value = JSON.parse(normalized) as unknown } catch {
@@ -72,7 +72,7 @@ function findParts(value: Record<string, unknown>): unknown[] {
       if (!isRecord(candidate)) continue
       const content = isRecord(candidate.content) ? candidate.content : candidate
       if (Array.isArray(content.parts)) {
-        if (output.length + content.parts.length > MAX_PROVIDER_PARTS) throw llmError('代理模式响应 part 过多', 'PROTOCOL_DRIFT')
+        if (output.length + content.parts.length > MAX_PROVIDER_PARTS) throw llmError('上游响应 part 过多', 'PROTOCOL_DRIFT')
         output.push(...content.parts)
       }
     }
@@ -85,12 +85,12 @@ function findParts(value: Record<string, unknown>): unknown[] {
 }
 
 function boundedParts(value: unknown[]): unknown[] {
-  if (value.length > MAX_PROVIDER_PARTS) throw llmError('代理模式响应 part 过多', 'PROTOCOL_DRIFT')
+  if (value.length > MAX_PROVIDER_PARTS) throw llmError('上游响应 part 过多', 'PROTOCOL_DRIFT')
   return value
 }
 
 function parsePart(value: unknown): ProxyProviderPart | undefined {
-  if (!isRecord(value)) throw llmError('代理模式响应 part 格式错误', 'PROTOCOL_DRIFT')
+  if (!isRecord(value)) throw llmError('上游响应 part 格式错误', 'PROTOCOL_DRIFT')
   const functionCall = isRecord(value.functionCall) ? value.functionCall : isRecord(value.function_call) ? value.function_call : undefined
   if (functionCall !== undefined) {
     const name = stringValue(functionCall.name)
@@ -116,9 +116,9 @@ function parsePart(value: unknown): ProxyProviderPart | undefined {
     }
   }
   if (value.inlineData !== undefined || value.inline_data !== undefined) {
-    throw llmError('代理模式收到了媒体输出（本路由只请求文本模型）', 'PROTOCOL_DRIFT')
+    throw llmError('上游收到了媒体输出（本路由只请求文本模型）', 'PROTOCOL_DRIFT')
   }
-  throw llmError('代理模式响应包含未知 part 类型', 'PROTOCOL_DRIFT')
+  throw llmError('上游响应包含未知 part 类型', 'PROTOCOL_DRIFT')
 }
 
 function errorDetails(value: Record<string, unknown>): NonNullable<ProxyProviderEvent['error']> {
@@ -194,11 +194,6 @@ export function normalizeGeminiUsage(metadata: GeminiUsageMetadata): TokenUsage 
     ...(thoughts === undefined ? {} : { reasoningTokens: thoughts }),
     ...(total === undefined ? {} : { totalTokens: total }),
   }
-}
-
-export function parseProxyUsage(value: unknown): TokenUsage | undefined {
-  const metadata = readGeminiUsageMetadata(value)
-  return metadata === undefined ? undefined : normalizeGeminiUsage(metadata)
 }
 
 function count(value: unknown): number | undefined {

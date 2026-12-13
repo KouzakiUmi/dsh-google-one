@@ -111,8 +111,7 @@ function loadCard(viewportWidth = 1200, locale?: { getSnapshot(): { active: stri
       for (const row of remote.descriptors) codecs.set(`${row.service}.${row.method}`, row.result.create().parse)
       return () => {}
     } },
-    // 设置页的目录 / 账户读取器仍按服务名短轮询等待 Host 挂载。
-    get: (name: string) => name === 'remote.agyQuota' ? { models: async () => ({ status: 'ok', models: [] }) } : undefined,
+    get: () => undefined,
     effect: (callback: () => unknown) => callback(),
     inject: (_names: string[], callback: (scope: unknown) => void) => callback(ctx),
   }
@@ -129,7 +128,7 @@ function transport(initial = document()) {
     describe, mutate,
     remote: {
       settings: { describe, mutate },
-      llm: { listProviders: async () => [{ id: 'antigravity-acp' }] },
+      llm: { listProviders: async (): Promise<{ id: string }[]> => [] },
       $on: (_event: string, callback: (namespace: string) => void) => { listener = callback; return () => { listener = undefined } },
     },
     change(next: SettingsDocument) { current = next; listener?.('google-one') },
@@ -138,10 +137,10 @@ function transport(initial = document()) {
   }
 }
 
-async function mount(remote: unknown, control?: unknown, aistudioControl?: unknown, readVertexModels?: unknown, readVertexUsage?: unknown, readVertexQuotas?: unknown, readVertexPricing?: unknown, readVertexAuth?: unknown) {
+async function mount(remote: unknown, aistudioControl?: unknown, readVertexModels?: unknown, readVertexUsage?: unknown, readVertexQuotas?: unknown, readVertexPricing?: unknown, readVertexAuth?: unknown) {
   const { Card, intervals } = loadCard()
   let renderer!: ReactTestRenderer
-  await act(async () => { renderer = create(React.createElement(Card, { remote, control, aistudioControl, readVertexModels, readVertexUsage, readVertexQuotas, readVertexPricing, readVertexAuth })) })
+  await act(async () => { renderer = create(React.createElement(Card, { remote, aistudioControl, readVertexModels, readVertexUsage, readVertexQuotas, readVertexPricing, readVertexAuth })) })
   renderers.push(renderer)
   return { renderer, intervals }
 }
@@ -172,9 +171,6 @@ function changeScope(renderer: ReactTestRenderer): ReactTestInstance {
   expect(summary.type).toBe('summary')
   expect(subtreeText(summary)).toBe('查看更改范围')
   return details
-}
-function oauthLinks(renderer: ReactTestRenderer): ReactTestInstance[] {
-  return renderer.root.findAllByType('a').filter(node => node.props.href?.startsWith('https://accounts.google.com/'))
 }
 
 it('设置卡片跟随 DSH 语言，不因浏览器语言或界面切换丢失草稿', async () => {
@@ -217,7 +213,7 @@ describe('settings card with real React state and effects', () => {
   it('宿主读取悬挂时显示可重试错误，恢复后仍保留草稿', async () => {
     vi.useFakeTimers()
     const service = transport()
-    const { renderer } = await mount(service.remote, controlWith())
+    const { renderer } = await mount(service.remote)
     await act(async () => { fieldInput(renderer, 'proxyUrl').props.onChange({ target: { value: 'http://127.0.0.1:7890' } }) })
     const stalled = deferred<SettingsDocument>()
     service.describe.mockReturnValueOnce(stalled.promise)
@@ -313,8 +309,6 @@ describe('settings card with real React state and effects', () => {
     { id: 'gemini-3-pro', name: 'Gemini 3 Pro', inputModalities: ['text', 'image'] },
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet' },
   ] })
-  const controlWith = (models: unknown = catalog(), account: Record<string, unknown> = { state: 'idle', message: 'ready' }) =>
-    vi.fn(async (method: string) => method === 'account' ? account : models)
   /** 退役判定的固定时钟：GPT-OSS 120B（11-18）已过下线日，Argon / 3.8 Flash（11-30）尚未。 */
   const NOW = new Date(2026, 10, 26, 12, 0, 0)
 
@@ -350,7 +344,7 @@ describe('settings card with real React state and effects', () => {
   it('只读不能提交，编辑中变为只读时仍能核对已保留的草稿', async () => {
     const initial = { proxyUrl: 'http://old:7890', vertexEnabled: true, vertexModels: ['gemini-3-pro'] }
     const service = transport(document(initial, 1, false))
-    const { renderer } = await mount(service.remote, controlWith())
+    const { renderer } = await mount(service.remote)
     expect(fieldInput(renderer, 'proxyUrl').props.disabled).toBe(true)
     expect(modelControl(renderer, 'enabled', 'vertex-ai-gemini-3-pro').props.disabled).toBe(true)
     expect(button(renderer, '应用更改').props.disabled).toBe(true)
@@ -371,7 +365,7 @@ describe('settings card with real React state and effects', () => {
     const id = 'vertex-ai-gemini-3-pro'
     const initial = { proxyUrl: 'http://old:7890', vertexEnabled: true, vertexModels: ['gemini-3-pro'], modelOverrides: { [id]: { target: 'official-pro' } } }
     const service = transport(document(initial))
-    const { renderer } = await mount(service.remote, controlWith())
+    const { renderer } = await mount(service.remote)
     await act(async () => { modelControl(renderer, 'target', id).props.onChange({ target: { value: 'custom-target' } }) })
     // 外部同时改了代理和同一个模型的官方 ID：草稿里的映射必须保留并提示冲突。
     const external = { ...initial, proxyUrl: 'http://new:7890', modelOverrides: {
@@ -398,7 +392,7 @@ describe('settings card with real React state and effects', () => {
     const service = transport()
     const first = deferred<SettingsDocument>()
     service.describe.mockImplementationOnce(() => first.promise)
-    const { renderer } = await mount(service.remote, controlWith())
+    const { renderer } = await mount(service.remote)
     await act(async () => { service.change(document({ proxyUrl: 'http://latest:7890' }, 3)) })
     await act(async () => { first.resolve(document({ proxyUrl: 'http://stale:7890' }, 1)) })
     expect(fieldInput(renderer, 'proxyUrl').props.value).toBe('http://latest:7890')
@@ -408,7 +402,7 @@ describe('settings card with real React state and effects', () => {
   it('can discard a conflicted draft and restore the latest server settings', async () => {
     const id = 'vertex-ai-gemini-3-pro'
     const service = transport(document({ vertexEnabled: true, vertexModels: ['gemini-3-pro'], modelOverrides: { [id]: { target: 'draft-target' } } }))
-    const { renderer } = await mount(service.remote, controlWith())
+    const { renderer } = await mount(service.remote)
     await act(async () => { modelControl(renderer, 'target', id).props.onChange({ target: { value: 'custom-target' } }) })
     await act(async () => { service.change(document({ vertexEnabled: true, vertexModels: ['gemini-3-pro'], modelOverrides: { [id]: { target: 'server-target' } } }, 2)) })
     await act(async () => { button(renderer, '放弃更改').props.onClick() })
@@ -423,7 +417,7 @@ describe('settings card with real React state and effects', () => {
     const service = transport(document({ proxyUrl: 'http://proxy:7890' }))
     const saved = deferred<{ ok: boolean; value: undefined }>()
     service.mutate.mockImplementationOnce(() => saved.promise)
-    const { renderer } = await mount(service.remote, controlWith())
+    const { renderer } = await mount(service.remote)
     await act(async () => { fieldInput(renderer, 'proxyUrl').props.onChange({ target: { value: '' } }) })
     const save = button(renderer, '应用 1 项更改').props.onClick as () => Promise<void>
     await act(async () => { void save(); void save() })
@@ -444,7 +438,7 @@ describe('settings card with real React state and effects', () => {
   it('preserves the draft and refreshes the revision after a rejected mutation', async () => {
     const service = transport(document({ proxyUrl: 'http://old:7890' }))
     service.mutate.mockRejectedValueOnce(new Error('revision conflict: fixture-private-transport-detail'))
-    const { renderer } = await mount(service.remote, controlWith())
+    const { renderer } = await mount(service.remote)
     await act(async () => { fieldInput(renderer, 'proxyUrl').props.onChange({ target: { value: 'http://mine:7890' } }) })
     service.set(document({ proxyUrl: 'http://other:7890' }, 2))
     await act(async () => { await button(renderer, '应用 1 项更改').props.onClick() })
@@ -486,7 +480,7 @@ describe('settings card with real React state and effects', () => {
     expect(service.mutate).toHaveBeenCalledWith('google-one', [{ op: 'set', path: ['aistudioEnabled'], value: true }], 1)
     await act(async () => { enabled.props.onChange({ target: { checked: false } }) })
     expect(subtreeText(settingsBar(renderer))).toContain('旧连接上正在生成的请求可能停止')
-    await act(async () => { providers.resolve([{ id: 'antigravity-acp' }]) })
+    await act(async () => { providers.resolve([]) })
   })
 
   it('AI Studio 同引用换 key 成功后立即隐藏旧目录与掩码，待新结果再展示', async () => {
@@ -500,7 +494,7 @@ describe('settings card with real React state and effects', () => {
       if (method === 'setKey') { changed = true; return { status: 'ok' } }
       return { status: 'unconfigured' }
     })
-    const { renderer } = await mount(service.remote, undefined, control)
+    const { renderer } = await mount(service.remote, control)
     await act(async () => { button(renderer, 'AI Studio').props.onClick() })
     const current = () => JSON.stringify(renderer.toJSON())
     expect(current()).toContain('4 Old')
@@ -522,7 +516,6 @@ describe('settings card with real React state and effects', () => {
 
   it('AI Studio 即时密钥既不进入应用范围也不能被撤销，保存后只显示掩码', async () => {
     const service = transport(document({ aistudioEnabled: true, aistudioCredentialRef: 'AISTUDIO_API_KEY', modelOverrides: { 'aistudio-gemini-3-pro': { name: 'Gemini 3 Pro（长）' } } }))
-    const control = vi.fn(async (method: string) => method === 'account' ? { state: 'idle', message: 'ready' } : { status: 'ok', models: [] })
     const aistudioControl = vi.fn(async (method: string) => {
       if (method === 'models') return { status: 'ok', models: [
         { id: 'aistudio-gemini-3.8-flash', name: 'Gemini 3.8 Flash', inputModalities: ['text'], contextWindow: 1048576 },
@@ -532,7 +525,7 @@ describe('settings card with real React state and effects', () => {
       if (method === 'setKey') return { status: 'ok' }
       return undefined
     })
-    const { renderer } = await mount(service.remote, control, aistudioControl)
+    const { renderer } = await mount(service.remote, aistudioControl)
     await act(async () => { await button(renderer, 'AI Studio').props.onClick() })
     await act(async () => {})
     // 独立模型表：aistudio- 目录行在场，显示名覆盖生效。
@@ -579,7 +572,7 @@ describe('settings card with real React state and effects', () => {
       { id: ai, name: 'Hydrogen', inputModalities: ['text'], compat: { wireModel: 'gemini-4-hydrogen', protocolMaxOutputTokens: 32000 } },
       { id: otherAi, name: 'Neon', inputModalities: ['text'] },
     ] } : { status: 'ok', configured: true })
-    const { renderer } = await mount(service.remote, controlWith(), aistudio)
+    const { renderer } = await mount(service.remote, aistudio)
     await act(async () => { button(renderer, 'AI Studio').props.onClick() })
     const field = (name: string, id: string) => renderer.root.find(node => typeof node.type === 'string' && node.props.name === `model-${name}-${id}`)
     expect(renderedText(renderer)).toContain('Google GenerateContent')
@@ -627,7 +620,7 @@ describe('settings card with real React state and effects', () => {
     const id = 'vertex-ai-gemini-4-hydrogen'
     const service = transport(document({ vertexEnabled: true, vertexProject: 'example-project', vertexLocation: 'global',
       vertexModels: ['gemini-4-hydrogen'], modelOverrides: { [id]: { name: 'Hydrogen on Vertex' } } }))
-    const { renderer } = await mount(service.remote, controlWith(), undefined, async () => ({ status: 'ok', ids: ['gemini-4-neon'] }))
+    const { renderer } = await mount(service.remote, undefined, async () => ({ status: 'ok', ids: ['gemini-4-neon'] }))
     const vertex = renderer.root.findByProps({ id: button(renderer, 'Vertex AI').props['aria-controls'] })
     await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
     expect(vertex.props.style.display).toBe('flex')
@@ -659,8 +652,7 @@ describe('settings card with real React state and effects', () => {
         [prefix + manual]: { enabled: true, name: 'Chosen legacy' }, [prefix + hidden]: { enabled: false }, [prefix + supplemental]: { enabled: true },
       } }))
     const aistudioControl = async (method: string) => method === 'models' ? { status: 'ok', models } : { status: 'ok', configured: true, writable: true }
-    const control = controlWith()
-    const { renderer } = await mount(service.remote, control, aistudioControl)
+    const { renderer } = await mount(service.remote, aistudioControl)
     const page = renderer.root.findByProps({ id: button(renderer, route === 'aistudio' ? 'AI Studio' : 'Vertex AI').props['aria-controls'] })
     const toggles = () => page.findAllByType('input').filter(node => String(node.props.name).startsWith('model-enabled-'))
     expect(toggles().slice(0, 2).map(node => node.props.name)).toEqual([`model-enabled-${prefix + manual}`, `model-enabled-${prefix + fresh}`])
@@ -726,12 +718,12 @@ describe('settings card with real React state and effects', () => {
   })
 
   it('Vertex 拉取不自动调用、不自动保存；空范围可拉取并保留已有模型', async () => {
-    const service = transport(document({ vertexModels: ['gemini-manual'], modelOverrides: { 'vertex-ai-gemini-manual': { name: 'Custom' } } }))
+    const service = transport(document({ vertexEnabled: true, vertexModels: ['gemini-manual'], modelOverrides: { 'vertex-ai-gemini-manual': { name: 'Custom' } } }))
     const pending = deferred<unknown>()
     const read = vi.fn().mockReturnValue(pending.promise)
       .mockResolvedValueOnce({ status: 'error', message: 'AUTH: test ADC unavailable' })
       .mockResolvedValueOnce({ status: 'ok', ids: [] })
-    const { renderer } = await mount(service.remote, undefined, undefined, read)
+    const { renderer } = await mount(service.remote, undefined, read)
     await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
     expect(read).not.toHaveBeenCalled()
     expect(fieldInput(renderer, 'vertexLocation').props.value).toBe('')
@@ -775,7 +767,7 @@ describe('settings card with real React state and effects', () => {
     const readUsage = vi.fn(async () => usage)
     const readQuotas = vi.fn(async () => quotas)
     const readPrices = vi.fn(async (_force: boolean) => pricing)
-    const { renderer } = await mount(service.remote, undefined, undefined, readModels, readUsage, readQuotas, readPrices)
+    const { renderer } = await mount(service.remote, undefined, readModels, readUsage, readQuotas, readPrices)
     expect(readUsage).not.toHaveBeenCalled()
     expect(readPrices).not.toHaveBeenCalled()
     await act(async () => { await button(renderer, 'Vertex AI').props.onClick() })
@@ -808,12 +800,27 @@ describe('settings card with real React state and effects', () => {
     expect(service.mutate).not.toHaveBeenCalled()
   })
 
+  it('Vertex 未启用并应用时禁止拉取模型，给出可行动提示', async () => {
+    const service = transport(document({}))
+    const read = vi.fn()
+    const { renderer } = await mount(service.remote, undefined, read)
+    await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
+    expect(button(renderer, '拉取模型').props.disabled).toBe(true)
+    expect(renderedText(renderer)).toContain('启用 Vertex AI 并应用更改后，才能拉取模型。')
+    await act(async () => { fieldInput(renderer, 'vertexEnabled').props.onChange({ target: { checked: true } }) })
+    expect(button(renderer, '拉取模型').props.disabled).toBe(true)
+    service.set(document({ vertexEnabled: true }, 2))
+    await act(async () => { await button(renderer, '应用 1 项更改').props.onClick() })
+    expect(button(renderer, '拉取模型').props.disabled).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('Vertex 范围编辑后禁止拉取并丢弃旧结果，已保存的新范围可重新拉取', async () => {
-    const initial = { vertexProject: 'old-project', vertexLocation: 'global', vertexModels: ['gemini-manual'] }
+    const initial = { vertexEnabled: true, vertexProject: 'old-project', vertexLocation: 'global', vertexModels: ['gemini-manual'] }
     const service = transport(document(initial))
     const old = deferred<unknown>()
     const read = vi.fn().mockReturnValueOnce(old.promise).mockResolvedValue({ status: 'ok', ids: ['gemini-fresh'] })
-    const { renderer } = await mount(service.remote, undefined, undefined, read)
+    const { renderer } = await mount(service.remote, undefined, read)
     await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
     await act(async () => { void button(renderer, '拉取模型').props.onClick() })
     await act(async () => { fieldInput(renderer, 'vertexLocation').props.onChange({ target: { value: 'us-central1' } }) })
@@ -847,7 +854,7 @@ describe('settings card with real React state and effects', () => {
       }
       return method === 'keyStatus' ? { status: 'ok', configured: true, writable: true } : { status: 'ok', models: [] }
     })
-    const { renderer } = await mount(settings.remote, undefined, control)
+    const { renderer } = await mount(settings.remote, control)
     expect(reads).toBe(0)
     await act(async () => { button(renderer, '查看 AI Studio 用量').props.onClick() })
     expect(reads).toBe(1)
@@ -871,7 +878,7 @@ describe('settings card with real React state and effects', () => {
       if (method === 'models') return changed ? { status: 'ok', models: [{ id: 'aistudio-gemini-4-new', name: 'Fresh model' }] } : oldModels.promise
       return { status: 'unconfigured' }
     })
-    const { renderer } = await mount(settings.remote, undefined, control)
+    const { renderer } = await mount(settings.remote, control)
     await act(async () => { button(renderer, 'AI Studio').props.onClick() })
     expect(control.mock.calls.some(([method]) => method === 'models')).toBe(false)
     await act(async () => { void button(renderer, '刷新 AI Studio 模型目录').props.onClick() })
@@ -892,7 +899,6 @@ describe('settings card with real React state and effects', () => {
 
   it('AI Studio 默认仅 4 系开启、启用置顶、显式启用非 4 系落盘', async () => {
     const service = transport(document({ aistudioEnabled: true }))
-    const control = vi.fn(async (method: string) => method === 'account' ? { state: 'idle', message: 'ready' } : { status: 'ok', models: [] })
     const aistudioControl = vi.fn(async (method: string) => {
       if (method === 'models') return { status: 'ok', models: [
         { id: 'aistudio-gemini-3.8-flash', name: 'Gemini 3.8 Flash', inputModalities: ['text'] },
@@ -902,7 +908,7 @@ describe('settings card with real React state and effects', () => {
       if (method === 'keyStatus') return { status: 'ok', configured: true, writable: true }
       return { status: 'ok' }
     })
-    const { renderer } = await mount(service.remote, control, aistudioControl)
+    const { renderer } = await mount(service.remote, aistudioControl)
     await act(async () => { await button(renderer, 'AI Studio').props.onClick() })
     await act(async () => {})
     const toggles = renderer.root.findAllByProps({ type: 'checkbox' }).filter(node => String(node.props.name).startsWith('model-enabled-aistudio-'))
@@ -997,7 +1003,7 @@ describe('model list UX (aligned with Unified Router)', () => {
   it('AI Studio 不在目录的残留设置可一键清除', async () => {
     const service = transport(document({ aistudioEnabled: true, modelOverrides: { 'aistudio-gemini-ghost': { name: 'Ghost' } } }))
     const control = async (method: string) => method === 'models' ? { status: 'ok', models: [] } : { status: 'ok', configured: true, writable: true }
-    const { renderer } = await mount(service.remote, undefined, control)
+    const { renderer } = await mount(service.remote, control)
     expect(renderedText(renderer)).toContain('不在目录')
     await act(async () => { button(renderer, '清除残留设置 · Ghost').props.onClick() })
     await act(async () => { await button(renderer, '应用 1 项更改').props.onClick() })
@@ -1023,7 +1029,7 @@ it('distinguishes checking, unavailable, missing and read-only AI Studio credent
     .mockResolvedValueOnce({ status: 'ok', configured: false, writable: true })
     .mockResolvedValue({ status: 'ok', configured: true, writable: false, masked: '••••1234', source: 'env' })
   const control = vi.fn(async (method: string) => method === 'keyStatus' ? readStatus() : { status: 'ok', models: [] })
-  const { renderer } = await mount(service.remote, undefined, control)
+  const { renderer } = await mount(service.remote, control)
   expect(readStatus.mock.calls).toEqual([[]])
   expect(renderedText(renderer)).toContain('正在读取凭据状态')
   expect(renderedText(renderer)).not.toContain('尚未配置 API key')
@@ -1086,7 +1092,7 @@ it('checks the saved Vertex credential source only on request and rejects stale 
   const auth = vi.fn().mockResolvedValueOnce(selected).mockReturnValueOnce(oldReport.promise)
     .mockResolvedValueOnce(next).mockResolvedValueOnce({ ...next, state: 'verified' })
   const readModels = vi.fn(() => oldCatalog.promise)
-  const { renderer } = await mount(service.remote, undefined, undefined, readModels, undefined, undefined, undefined, auth)
+  const { renderer } = await mount(service.remote, undefined, readModels, undefined, undefined, undefined, auth)
   expect(auth).not.toHaveBeenCalled()
   await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
   expect(fieldInput(renderer, 'vertexAuthMode').props.value).toBe('service-account')
@@ -1117,7 +1123,7 @@ it('blocks both catalogs while a shared proxy edit is pending', async () => {
   const service = transport(document({ vertexProject: 'fixture', vertexAuthMode: 'environment' }))
   const read = vi.fn(async (method: string) => method === 'keyStatus'
     ? { status: 'ok', configured: true, writable: true } : { status: 'ok', models: [] })
-  const { renderer } = await mount(service.remote, undefined, read, vi.fn())
+  const { renderer } = await mount(service.remote, read, vi.fn())
   await act(async () => { fieldInput(renderer, 'proxyUrl').props.onChange({ target: { value: 'http://localhost:8888' } }) })
   expect(button(renderer, '刷新 AI Studio 模型目录').props.disabled).toBe(true)
   expect(renderedText(renderer)).toContain('请先应用连接更改，再拉取模型。')
@@ -1127,13 +1133,33 @@ it('blocks both catalogs while a shared proxy edit is pending', async () => {
   expect(renderer.root.findAllByProps({ name: 'vertexServiceAccountKey' })).toHaveLength(0)
 })
 
+it('两页 Tab 的 End/Home 与左右环绕键盘导航', async () => {
+  const service = transport(document({}))
+  const { renderer } = await mount(service.remote)
+  // 记录焦点落到哪个索引，并按实现语义同步选中页。
+  const press = async (from: string, key: string) => {
+    const nodes = [{ focus: vi.fn() }, { focus: vi.fn() }]
+    await act(async () => { button(renderer, from).props.onKeyDown({ key, preventDefault: vi.fn(), currentTarget: { parentElement: { querySelectorAll: () => nodes } } }) })
+    const focused = nodes.findIndex(node => node.focus.mock.calls.length > 0)
+    if (focused >= 0) await act(async () => { button(renderer, focused === 0 ? 'AI Studio' : 'Vertex AI').props.onClick() })
+    return focused
+  }
+  expect(await press('AI Studio', 'End')).toBe(1)
+  expect(button(renderer, 'Vertex AI').props['aria-selected']).toBe(true)
+  expect(await press('Vertex AI', 'ArrowRight')).toBe(0)
+  expect(button(renderer, 'AI Studio').props['aria-selected']).toBe(true)
+  expect(await press('AI Studio', 'ArrowLeft')).toBe(1)
+  expect(await press('Vertex AI', 'Home')).toBe(0)
+  expect(button(renderer, 'AI Studio').props['aria-selected']).toBe(true)
+})
+
 it('supports keyboard navigation and limits the Vertex credential report to its documented fields', async () => {
   const service = transport(document({}))
   const auth = vi.fn(async ({ verify }: { verify: boolean }) => ({
     mode: 'auto', source: 'adc-file', project: 'fixture', location: 'global', state: verify ? 'verified' : 'selected',
     ...(verify ? { accessToken: 'synthetic-secret' } : {}),
   }))
-  const { renderer } = await mount(service.remote, undefined, undefined, undefined, undefined, undefined, undefined, auth)
+  const { renderer } = await mount(service.remote, undefined, undefined, undefined, undefined, undefined, auth)
   const focus = vi.fn()
   const event = { key: 'ArrowRight', preventDefault: vi.fn(), currentTarget: { parentElement: { querySelectorAll: () => [{}, { focus }] } } }
   await act(async () => { button(renderer, 'AI Studio').props.onKeyDown(event) })
@@ -1148,108 +1174,13 @@ it('supports keyboard navigation and limits the Vertex credential report to its 
   expect(renderedText(renderer)).toContain('无法读取 Vertex AI 凭据状态')
 })
 
-it('keeps API and ACP drafts separate, gates enablement on consent, and reconciles external component changes', async () => {
-  const host = transport(document())
-  const before = { state: 'available', writable: true, revision: '1', enabled: false, singleUser: false, standaloneTool: true, executable: '' }
-  const manager = { read: vi.fn().mockResolvedValue(before), save: vi.fn() }
-  const { Card } = loadCard()
-  let renderer!: ReactTestRenderer
-  await act(async () => { renderer = create(React.createElement(Card, { remote: host.remote, acpSettings: manager })) })
-  renderers.push(renderer)
-  const toggle = async (key: string, checked: boolean) => {
-    await act(async () => { fieldInput(renderer, key).props.onChange({ target: { checked } }) })
-  }
-  const text = async (key: string, value: string) => {
-    await act(async () => { fieldInput(renderer, key).props.onChange({ target: { value } }) })
-  }
-  const click = async (name: string) => { await act(async () => { await button(renderer, name).props.onClick() }) }
-  expect(manager.read).not.toHaveBeenCalled()
-  await text('proxyUrl', 'http://localhost:8080')
-  const focus = vi.fn()
-  const event = { key: 'End', preventDefault: vi.fn(), currentTarget: { parentElement: { querySelectorAll: () => [{}, {}, { focus }] } } }
-  await act(async () => { button(renderer, 'AI Studio').props.onKeyDown(event) })
-  expect(focus).toHaveBeenCalledOnce()
-  expect(button(renderer, 'Antigravity ACP').props['aria-selected']).toBe(true)
-  expect(manager.read).toHaveBeenCalledTimes(1)
-  expect(settingsBar(renderer).props.style.display).toBe('none')
-  expect(manager.save).not.toHaveBeenCalled()
-  expect(renderedText(renderer)).toContain('组件已关闭')
-  await toggle('enabled', true)
-  expect(button(renderer, '保存 ACP 设置').props.disabled).toBe(true)
-  await toggle('singleUser', true)
-  await toggle('standaloneTool', false)
-  await text('executable', 'relative/path')
-  expect(button(renderer, '保存 ACP 设置').props.disabled).toBe(true)
-  await text('executable', '/local/agy')
-  expect(button(renderer, '保存 ACP 设置').props.disabled).toBe(false)
-  manager.read.mockResolvedValueOnce({ state: 'unavailable' })
-  await click('刷新组件状态')
-  expect(fieldInput(renderer, 'executable').props.value).toBe('/local/agy')
-  expect(button(renderer, '保存 ACP 设置').props.disabled).toBe(true)
-  await click('AI Studio')
-  expect(fieldInput(renderer, 'proxyUrl').props.value).toBe('http://localhost:8080')
-  expect(button(renderer, '应用 1 项更改').props.disabled).toBe(false)
-  expect(changeScope(renderer).findAllByType('li')).toHaveLength(1)
-  expect(subtreeText(changeScope(renderer), true)).not.toMatch(/Antigravity ACP|standaloneTool|\/local\/agy/u)
-  // 两份草稿同时存在：应用 Gemini 只写代理，不向组件管理器提交草稿。
-  host.set(document({ proxyUrl: 'http://localhost:8080' }, 2))
-  await click('应用 1 项更改')
-  expect(host.mutate).toHaveBeenCalledTimes(1)
-  expect(host.mutate).toHaveBeenCalledWith('google-one', [{ op: 'set', path: ['proxyUrl'], value: 'http://localhost:8080' }], 1)
-  expect(manager.save).not.toHaveBeenCalled()
-  await text('proxyUrl', 'http://draft.invalid:8081')
-  const changed = { ...before, revision: '2', executable: '/external/agy' }
-  manager.read.mockResolvedValueOnce(changed)
-  await click('Antigravity ACP')
-  expect(renderedText(renderer)).toContain('组件配置已在其他位置更改')
-  expect(button(renderer, '保存 ACP 设置').props.disabled).toBe(true)
-  await click('保留 ACP 草稿')
-  const wanted = { enabled: true, singleUser: true, standaloneTool: false, executable: '/local/agy' }
-  manager.save.mockResolvedValueOnce({ ...changed, ...wanted, revision: '3' })
-  await click('保存 ACP 设置')
-  expect(manager.save).toHaveBeenCalledWith(changed, wanted, expect.any(Function))
-  expect(renderedText(renderer)).toContain('已确认个人独占')
-  expect(renderedText(renderer)).toContain('ACP 组件设置已保存')
-  expect(host.mutate).toHaveBeenCalledTimes(1)
-  await toggle('enabled', false)
-  expect(renderedText(renderer)).toContain('会中断正在执行的 Antigravity 子任务')
-  await click('Vertex AI')
-  expect(button(renderer, '应用 1 项更改').props.disabled).toBe(false)
-  expect(fieldInput(renderer, 'proxyUrl').props.value).toBe('http://draft.invalid:8081')
-})
-
-it('renders missing, read-only and guest ACP states and permits disabling a component with a legacy CLI path', async () => {
-  const host = transport(document())
-  const legacy = { state: 'available', revision: '1', writable: false, executable: 'legacy', singleUser: false, standaloneTool: true, enabled: true }
-  const manager = { read: vi.fn().mockResolvedValueOnce({ state: 'missing' }).mockResolvedValueOnce({ ...legacy, outcome: 'readonly' })
-    .mockResolvedValueOnce({ state: 'readonly' }).mockResolvedValueOnce({ ...legacy, writable: true }), save: vi.fn() }
-  const { Card } = loadCard()
-  let renderer!: ReactTestRenderer
-  await act(async () => { renderer = create(React.createElement(Card, { remote: host.remote, acpSettings: manager })) })
-  renderers.push(renderer)
-  const click = async (name: string) => { await act(async () => { await button(renderer, name).props.onClick() }) }
-  await click('Antigravity ACP')
-  expect(renderedText(renderer)).toContain('没有 Antigravity ACP 组件')
-  await click('刷新组件状态')
-  expect(fieldInput(renderer, 'executable').props.disabled).toBe(true)
-  expect(renderedText(renderer).match(/此 Profile 的组件配置为只读/g)).toHaveLength(1)
-  await click('刷新组件状态')
-  expect(renderer.root.findAllByProps({ name: 'executable' })).toHaveLength(0)
-  await click('刷新组件状态')
-  await act(async () => { fieldInput(renderer, 'enabled').props.onChange({ target: { checked: false } }) })
-  expect(button(renderer, '保存 ACP 设置').props.disabled).toBe(false)
-  expect(manager.save).not.toHaveBeenCalled()
-})
-
-
-
 it('keeps the last Vertex quota after a failed refresh and labels sample region and time', async () => {
   const service = transport(document({ vertexEnabled: true, vertexProject: 'fixture-project', vertexLocation: 'global' }))
   const read = vi.fn()
     .mockResolvedValueOnce({ status: 'ok', fetchedAt: '2026-11-29T12:00:00Z',
       metrics: [], usage: [{ metric: 'aiplatform.googleapis.com/requests', location: 'asia-east1', endTime: '2026-11-29T11:57:00Z', dimensions: { base_model: 'gemini-4-hydrogen' }, value: 12 }] })
     .mockResolvedValueOnce({ status: 'error', message: 'fixture refresh failed' })
-  const { renderer } = await mount(service.remote, undefined, undefined, undefined, undefined, read)
+  const { renderer } = await mount(service.remote, undefined, undefined, undefined, read)
   await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
   expect(read).not.toHaveBeenCalled()
   const checkQuotas = () => button(renderer, '联网查配额')
@@ -1267,7 +1198,7 @@ it('keeps the last AI Studio model catalog if a manual refresh fails', async () 
   const control = async (method: string, args?: { force?: boolean }) => method !== 'models' ? { status: 'ok', configured: true, writable: true } : args?.force
     ? { status: 'error', message: 'fixture model refresh failed', models: [] }
     : { status: 'ok', models: [{ id: 'aistudio-gemini-4-neon', name: 'Gemini 4 Neon Long Upstream Label' }] }
-  const { renderer } = await mount(service.remote, undefined, control)
+  const { renderer } = await mount(service.remote, control)
   await act(async () => { renderer.root.findByProps({ 'aria-label': '刷新 AI Studio 模型目录' }).props.onClick() })
   const result = renderedText(renderer)
   expect(result).toContain('fixture model refresh failed')
@@ -1282,7 +1213,7 @@ it('AUDIT: changing the saved Vertex project during a quota refresh must ignore 
   const quota = (label: string) => ({ status: 'ok', fetchedAt: '2026-11-29T12:00:00.000Z',
     metrics: [{metric: label, displayName: label, unit: 'rpm', limits: [{value: 2}]}], usage: [] })
   const read = vi.fn(async (scope: { project: string }) => scope.project === 'old-project' ? old.promise : quota('NEW-PROJECT'))
-  const { renderer } = await mount(service.remote, undefined, undefined, undefined, undefined, read)
+  const { renderer } = await mount(service.remote, undefined, undefined, undefined, read)
   await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
   await act(async () => { void button(renderer, '联网查配额').props.onClick() })
   expect(read).toHaveBeenCalledTimes(1)
@@ -1320,7 +1251,7 @@ describe('本地每日用量与按需价格目录', () => {
     const readModels = vi.fn(), readQuotas = vi.fn()
     const readPrices = vi.fn(async (_force: boolean) => prices)
     const readUsage = vi.fn(async () => ({ ...sample, cost }))
-    const { renderer, intervals } = await mount(service.remote, undefined, undefined, readModels, readUsage, readQuotas, readPrices)
+    const { renderer, intervals } = await mount(service.remote, undefined, readModels, readUsage, readQuotas, readPrices)
     await openVertex(renderer)
     const page = vertexPage(renderer)
     const headings = () => page.findAllByType('h3').map(node => node.children.join(''))
@@ -1366,7 +1297,7 @@ describe('本地每日用量与按需价格目录', () => {
     const full = { ...counts, reportedRequests: counts.requests }
     const readUsage = vi.fn(async () => ({ ...sample, today: full, models: [{ model, minute: full, today: full }],
       cost: { currency: 'USD', total: 0.125, models: [{ model, cost: 0.125 }], missing: [], unpricedCacheTokens: 0 } }))
-    const { renderer, intervals } = await mount(remote, undefined, undefined, readModels, readUsage, readQuotas, readPrices)
+    const { renderer, intervals } = await mount(remote, undefined, readModels, readUsage, readQuotas, readPrices)
     expect(readUsage).not.toHaveBeenCalled()
     await openVertex(renderer)
     expect(fieldInput(renderer, 'vertexProject').props.disabled).toBe(true)
@@ -1407,7 +1338,7 @@ describe('本地每日用量与按需价格目录', () => {
     const readQuotas = vi.fn(() => quota.promise)
     const readPrices = vi.fn(async (force: boolean) => force ? network.promise : prices)
     const readUsage = vi.fn(async () => sample)
-    const { renderer, intervals } = await mount(service.remote, undefined, undefined, undefined, readUsage, readQuotas, readPrices)
+    const { renderer, intervals } = await mount(service.remote, undefined, undefined, readUsage, readQuotas, readPrices)
     await openVertex(renderer)
     for (const label of ['联网查配额', '联网更新价格']) {
       const props = namedButton(renderer, label).props
@@ -1447,7 +1378,7 @@ describe('本地每日用量与按需价格目录', () => {
       metrics: [{ metric: label, displayName: label, unit: 'rpm', limits: [{ value: 10 }] }] })
     const readQuotas = vi.fn().mockReturnValueOnce(oldQuota.promise).mockResolvedValue(okQuota('FRESH-SAMPLE'))
     const readPrices = vi.fn(async (_force: boolean) => prices)
-    const { renderer, intervals } = await mount(transport(document(project)).remote, undefined, undefined, undefined, readUsage, readQuotas, readPrices)
+    const { renderer, intervals } = await mount(transport(document(project)).remote, undefined, undefined, readUsage, readQuotas, readPrices)
     await openVertex(renderer)
     await act(async () => { void namedButton(renderer, '联网查配额').props.onClick() })
     await click(renderer, 'AI Studio')
@@ -1473,7 +1404,7 @@ describe('本地每日用量与按需价格目录', () => {
       .mockResolvedValue({ ...sample, cost: { ...cost, total: 1.23 } })
     const readPrices = vi.fn(async (force: boolean) => force ? oldPrice.promise : prices)
     const readQuotas = vi.fn(() => oldQuota.promise)
-    const { renderer, intervals } = await mount(service.remote, undefined, undefined, undefined, readUsage, readQuotas, readPrices)
+    const { renderer, intervals } = await mount(service.remote, undefined, undefined, readUsage, readQuotas, readPrices)
     const text = () => subtreeText(vertexPage(renderer))
     await openVertex(renderer)
     expect(text()).toContain('$0.13')
@@ -1569,7 +1500,7 @@ describe('本地每日用量与按需价格目录', () => {
       cost: { currency: 'USD', total: 0, models: [], missing: [] } }
     const usage = vi.fn().mockResolvedValueOnce(attempt).mockResolvedValueOnce({ ...attempt, cost: { ...unknown, unpricedCacheTokens: 5 } })
       .mockResolvedValueOnce({ ...attempt, cost: { ...unknown, total: 0 } }).mockResolvedValueOnce({ ...noActivity, storage: 'memory-only' }).mockResolvedValue(noActivity)
-    const { renderer } = await mount(transport(document(project)).remote, undefined, undefined, undefined, usage)
+    const { renderer } = await mount(transport(document(project)).remote, undefined, undefined, usage)
     await openVertex(renderer)
     const text = () => subtreeText(vertexPage(renderer))
     expect(text()).toContain('今日费用未知，不能据此认定没有消费')
@@ -1613,7 +1544,7 @@ describe('本地每日用量与按需价格目录', () => {
     })
     const readUsage = vi.fn(async () => ({ ...sample, cost }))
     const readQuotas = vi.fn()
-    const { renderer, intervals } = await mount(transport(document(project)).remote, undefined, undefined, undefined, readUsage, readQuotas, readPrices)
+    const { renderer, intervals } = await mount(transport(document(project)).remote, undefined, undefined, readUsage, readQuotas, readPrices)
     expect(readPrices).not.toHaveBeenCalled()
     await openVertex(renderer)
     const tick = () => act(async () => { expect(usageTimers(intervals)).toHaveLength(1); usageTimers(intervals)[0]!.callback() })
@@ -1649,7 +1580,7 @@ describe('本地每日用量与按需价格目录', () => {
     const oldUsage = deferred<unknown>()
     const readPrices = vi.fn().mockReturnValueOnce(oldCache.promise).mockReturnValueOnce(network.promise)
     const readUsage = vi.fn().mockReturnValueOnce(oldUsage.promise).mockResolvedValue({ ...sample, cost })
-    const { renderer } = await mount(transport(document(project)).remote, undefined, undefined, undefined, readUsage, undefined, readPrices)
+    const { renderer } = await mount(transport(document(project)).remote, undefined, undefined, readUsage, undefined, readPrices)
     await openVertex(renderer)
     expect(readUsage).not.toHaveBeenCalled() // 首次估算须等本机价格缓存读完。
     const fetch = namedButton(renderer, '联网更新价格').props.onClick

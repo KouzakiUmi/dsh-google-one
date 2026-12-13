@@ -4,6 +4,13 @@
 
 记录源码与发布内容，不将本地构建、npm 发布和本机升级混为同一状态。日期采用 Asia/Hong_Kong。更早历史见 [Git 提交记录](https://github.com/KouzakiUmi/dsh-google-one/commits/main/)。
 
+## 0.4.0 · 2026-12-13 · 移除 Antigravity ACP 子代理
+
+- 因上游条款执行带来的账号封禁风险，彻底移除 0.3.0 引入的 Antigravity ACP 子代理：删除 `google-one-antigravity` 组件、任务委派和额度工具、独立设置页签、`agyAntigravity` 远端、CLI 安装链、`./antigravity` 包导出及对应语言资源。插件只保留 AI Studio、Vertex AI 与 Colab，共享设置保持不变。
+- **升级注意**：默认安装无需处理，包自带的 `google-one-antigravity` 行随升级消失，旧的普通覆盖会被跳过。若在 Profile 中用 `insert` 另行添加且仍启用该行，请在升级前到「插件」页停用该组件，或备份 Profile 的 `cordis.patch.yml` 后移除对应的插入项，以免导入失败。不要卸载整个 Google One 包。自定义的 OAR `antigravity` 别名映射也请一并清理。[升级步骤](configuration.md#从-03x-升级到-040)
+
+以下是已发布版本与历史预览的记录，仅描述对应版本的行为。
+
 ## 0.3.3 · 2026-12-12 · Vertex 限流延迟重试
 
 - Vertex AI 限流自动重试：HTTP 429 按上游 RetryInfo / Retry-After 建议延迟重试（最多 2 次，无建议时 2 秒起指数退避）；其他 403 视为账号级限流，分别等待 1、2、3 分钟后重试（最多 3 次）。账单资格与 IAM 权限类 403 不重试。仅在尚未产生内容时重试；流开始输出后不再重发；等待期间可取消。每次被拒绝的派发计入本地请求数；耗尽后按限流报错，不再给出权限排查指引。
@@ -25,12 +32,12 @@
 - 设置页：已启用 Vertex 时，首屏直接显示本机今日请求和费用估算，逐模型明细默认收起。进入页面、定时和手动刷新本地用量都不再查询云端配额；「联网查配额」和「联网更新价格」各自独立触发。
 - 模型参数按 2026-12-11 两条路由的实测结果补齐（[能力表](../src/adapter/gemini-control-policy.ts)）。Vertex 发布商目录不返回容量，此前 3.x 型号在 Vertex 页没有上下文与输出上限；现在与 AI Studio 共用 `inputTokenLimit` / `outputTokenLimit`：4 Argon、4 Carbon 输出 32K，其余 3.x / 4 与 2.5 线均为 1M / 64K。思考档位只列上游接受的值：Vertex 上 4 Hydrogen / Neon 也开放「超高」，3.5 Flash-Lite 开放 极低–高，新增 4 Carbon、3.7 Flash、3.5 Flash、3.1 Flash-Lite 的档位；3.x 与 4 型号开放温度。
 - 设置页模型列表参照 Unified Router 改版：行内显示上游默认摘要和「不在目录」「已改名」「自定义 …」标签，「参数」默认收起；上下文、输出和思考改为分段档位，首段为上游默认。新增「已自定义」筛选、15 条分页、「恢复推荐」（只清开关覆盖）、Vertex 按 ID 手动添加与「移出列表」、AI Studio 残留设置一键清除。[模型表](configuration.md#设置页可以做什么)
-- Gemini 草稿在应用前可查看实际字段和影响范围，不回显敏感值。密钥按钮明确为立即生效；连接切换不再承诺进行中的生成不会中断。Antigravity ACP 保持独立保存。
+- Gemini 草稿在应用前可查看实际字段和影响范围，不回显敏感值。密钥按钮明确为立即生效；连接切换不再承诺进行中的生成不会中断。当时的 Antigravity ACP 页签仍独立保存。
 
 ## 0.3.0 · 2026-12-05
 
-- 正式版包含下列两次预览中验证的 Colab 运行时与文件管理、AI Studio 凭据体验、Vertex AI 鉴权选择，以及基于官方 CLI 的 ACP 子代理。
-- Google One 设置页加入 **Antigravity ACP** 页签，可直接管理组件启停、单用户声明、独立委派工具和 CLI 路径。打开页签只读取本机组件配置，登录仍在 Google 官方 CLI 完成。[使用步骤](antigravity.md#首次使用)
+- 正式版包含下列两次预览中验证的 Colab 运行时与文件管理、AI Studio 凭据体验、Vertex AI 鉴权选择，以及当时引入的 ACP 子代理（0.4.0 已移除）。
+- Google One 设置页当时加入 **Antigravity ACP** 页签，用于管理组件启停、单用户声明、独立委派工具和 CLI 路径；该页签已在 0.4.0 移除。
 
 ## 0.3.0-preview.2 · 2026-12-05 · Desktop 修正
 
@@ -43,7 +50,7 @@
 - Colab 可列出和管理命名会话、运行工作区 Python 脚本，支持文件列表、上传与下载。涉及执行、数据和运行时生命周期的操作逐次审批，创建 VM 可能持续产生费用。[使用与费用](colab.md)
 - 本版为本地 tarball。2026-12-05 核实 npm 的 `latest` 为 `0.2.0`，源提交 `317edac`。[预览包安装](reference.md#本地产物)
 
-- 新增默认关闭的 Antigravity 任务委派。父 Agent 可通过 `subagent_antigravity` 或 OAR 的运行时映射，把一项独立任务交给官方 `agy acp`。CLI 管理个人账户、工具与任务，DSH 转交本次操作的权限请求并接收最终答复。[使用说明](antigravity.md)
+- 当时新增默认关闭的 Antigravity 任务委派（0.4.0 已移除）。父 Agent 可通过 `subagent_antigravity` 或 OAR 的运行时映射，把一项独立任务交给官方 `agy acp`。CLI 管理个人账户、工具与任务，DSH 转交本次操作的权限请求并接收最终答复。
 - 首次委派时检查本机官方 CLI，缺少时按当前用户安装。登录由用户在 Google 官方 CLI 中完成。新增手动额度工具 `antigravity_usage`，经一次性用户批准后只调用官方 CLI 1.5.22+ 的 `usage --json`。旧版 ACP 模型路由、OAuth 反代和私有额度查询仍保持移除。
 
 ## 0.1.5 · 2026-11-30
@@ -79,7 +86,7 @@
 
 - **包重命名**：npm 包名由 `dsh-bundle-antigravity-host` 改为 `dsh-google-one`（与仓库同名）；`cordis.patch.yml` 组件行、客户端 package-face、`PACKAGE_NAME` 常量、测试与文档引用同步更新；provider / 内部插件 ID 不变。Vertex 计价缓存目录随之改为 `~/.cache/dsh-google-one/`。锁文件同步至 0.1.0 依赖集，并移除 0.1.0 遗留的未使用 ACP 测试助手（`tests/helpers/fake-acp-agent.ts`、`fake-subprocess.ts`）。
 - **适配 DSH Core `0.2.3-alpha.3`**：peer 范围并入 `>=0.2.3-alpha.3 <0.2.4-0` 与 Cordis `~4.2.0-alpha.2`；开发基准升至 DSH NEXT 2.0.25-next 内置的 Core `0.2.3-alpha.3` / Cordis `4.2.0-alpha.2`；`@deepseek-ai/schemastery` 对齐 `~3.20.0-alpha.2` 消除类型双实例（TS2742）。`npm run check` 全绿（27 文件 / 308 项）。
-- **移除 ACP 与代理模式**：不再包含官方 `agy` 进程管理、私有 loopback MCP 工具桥、OAuth 反代直连与 agy 线身份传输。删除的配置字段：`acpEnabled`、`proxyMode`、`autoWarmup`、`binaryPath`、`autoDownload`、`acpVersion`、`extraArgs`、`agyCliPath`、`requestTimeoutMs`、`handshakeTimeoutMs`、`authTimeoutMs`、`promptTimeoutMs`、`promptByteBudget`、`toolCatalogByteBudget`、`bridgeParkSettleMs`、`maxConcurrentSessions`、`queueTimeoutMs`、`reuseSessions`、`resumeSessions`、`keepProcessAfterCancel`、`cancelGraceMs`、`idleRecycleMs`、`cliQuotaEnabled`。旧配置里残留这些键会被忽略，不报错也不出现在设置页。当时官方论坛对个人订阅下使用第三方模型后端和复用 OAuth 凭据给出了限制；该次移除针对旧实现。现行条款允许受支持的官方 Agent 任务委派。[当时的论坛说明](https://discuss.ai.google.dev/t/a-question-regarding-the-usage-limitations-of-antigravity-acp/202556/2) · [现行补充条款 §6](https://antigravity.google/terms)
+- **移除 ACP 与代理模式**：不再包含官方 `agy` 进程管理、私有 loopback MCP 工具桥、OAuth 反代直连与 agy 线身份传输。删除的配置字段：`acpEnabled`、`proxyMode`、`autoWarmup`、`binaryPath`、`autoDownload`、`acpVersion`、`extraArgs`、`agyCliPath`、`requestTimeoutMs`、`handshakeTimeoutMs`、`authTimeoutMs`、`promptTimeoutMs`、`promptByteBudget`、`toolCatalogByteBudget`、`bridgeParkSettleMs`、`maxConcurrentSessions`、`queueTimeoutMs`、`reuseSessions`、`resumeSessions`、`keepProcessAfterCancel`、`cancelGraceMs`、`idleRecycleMs`、`cliQuotaEnabled`。旧配置里残留这些键会被忽略，不报错也不出现在设置页。当时官方论坛对个人订阅下使用第三方模型后端和复用 OAuth 凭据给出了限制；该次移除针对旧模型生成链路，不是 0.4.0 移除的任务委派。[当时的论坛说明](https://discuss.ai.google.dev/t/a-question-regarding-the-usage-limitations-of-antigravity-acp/202556/2)
 - **Host 行只投影设置总线**：`llm-antigravity-acp` 不再注册生成路由、不 spawn 任何进程、不持有登录态，只把即时配置投影成 `antigravityAistudioSettings` / `antigravityVertexSettings` 两条设置总线。生成路由由 `aistudio` / `vertex-ai` / `colab` 三个组件行各自注册。
 - **Vertex AI：生成请求补 `x-goog-user-project` 头**：生成与目录请求都带上项目头，避免在共享项目 / 多项目场景下把配额算到错误项目上。
 - **Vertex AI：新增 `vertexServiceAccountKey`**：可直接填服务账号密钥文件路径（JSON）。留空走原 ADC 查找链（`GOOGLE_APPLICATION_CREDENTIALS` → gcloud 默认 `application_default_credentials.json` → `gcloud auth application-default print-access-token`）；填写后只使用该密钥，缺失、不可解析或换发失败直接报 AUTH 可读错误，不静默退回 ADC 或 gcloud。路径只存字符串，密钥内容不进设置 / 日志，token 只留内存。

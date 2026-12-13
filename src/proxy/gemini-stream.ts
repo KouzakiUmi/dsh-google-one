@@ -16,7 +16,7 @@ import type { GeminiUsageMetadata, ProxyProviderEvent, ProxyProviderPart } from 
 import { iterateProxySse } from './transport.js'
 import type { BoundedReadOptions } from './transport.js'
 
-/** 一条路由的措辞与生成 ID 前缀：代理线用「代理模式」/`proxy`，AI Studio 用「AI Studio」/`aistudio`。 */
+/** 一条路由的措辞与生成 ID 前缀：AI Studio 用「AI Studio」/`aistudio`，Vertex 用「Vertex AI」/`vertex-ai`。 */
 export interface GeminiStreamLabels {
   readonly label: string
   readonly idPrefix: string
@@ -192,7 +192,7 @@ export interface GeminiStreamOptions {
   blocks: GeminiBlockAssembler
   /** 共享的「已出块」标志：中途抛错时调用方据此决定是否还能换发重试。 */
   hasEmitted: { value: boolean }
-  /** 中途截断错误措辞前缀（代理模式 / AI Studio）。 */
+  /** 中途截断错误措辞前缀（上游 / AI Studio）。 */
   label: string
   /** Receive the bounded data frame before normalization, including partial usage and errors. */
   onEventData?: (data: string) => void

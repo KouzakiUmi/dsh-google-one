@@ -1,6 +1,6 @@
 # Orchestrator（planner → executor）实现规格
 
-> **历史设计（2026-11-24）。** 本文记录旧版 `antigravity-orchestrator` 模型如何在 planner 与 executor 之间分派工作。该模型与旧 ACP、OAuth 代理适配器已在 0.1.0 移除。当前组件把独立任务交给官方 `agy acp`，由官方 Agent 规划并执行。[当前子代理使用说明](antigravity.md)
+> **历史设计（2026-11-24）。** 本文记录旧版 `antigravity-orchestrator` 模型如何在 planner 与 executor 之间分派工作。该模型与旧 ACP、OAuth 代理适配器已在 0.1.0 移除。0.3.0 曾另外引入基于官方 CLI 的 Antigravity ACP 子代理，亦已于 0.4.0 移除。[版本记录](changelog.md)
 
 ## 1. 目标
 
@@ -259,5 +259,4 @@ A 与 C 可并行（文件不重叠）；B 在 A 的 `src/orchestrator/index.ts`
 1. planner 会话的只读命令与 brain 目录下的 `implementation_plan.md` 不经过 DSH 审批与审计；这是本模式的已知取舍，须在设置页文案与 `docs/configuration.md` 里如实说明一句（不写免责声明，只写事实）。
 2. planner 会话仍然 `mcpServers: []`：DSH 侧工具不得被 planner 调用，避免在未结束的 `generate` 内嵌套触发 MCP 桥。
 3. planner 会话缓存按 `cwd` 失效：会话工作目录变化时必须新建，不得复用旧目录的计划会话。
-
 

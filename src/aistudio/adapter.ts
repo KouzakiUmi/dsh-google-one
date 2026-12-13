@@ -1,8 +1,8 @@
 /**
  * AI Studio 的 LlmAdapter：provider 路由 `aistudio`。
  *
- * 独立 provider，与 ACP / 代理两条互斥链路并存（服务不同的 Gemini 模型），
- * 不参与模式仲裁。标准 Google REST API（generativelanguage.googleapis.com），
+ * 独立 provider，与 Vertex AI 路由并存（服务不同的 Gemini 模型）。
+ * 标准 Google REST API（generativelanguage.googleapis.com），
  * 鉴权经 `x-goog-api-key` 请求头（key 不进 URL/日志），出网用代理感知 fetch。
  *
  * - 凭据经宿主 credentials 接缝按操作解析（引用名 → 值），本 adapter 只收解析闭包；

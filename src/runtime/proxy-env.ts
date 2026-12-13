@@ -1,14 +1,13 @@
 /**
  * 出网代理环境变量构造。
  *
- * 官方 `agy_acp_server` 自己出网（Google OAuth + Cloud Code Assist），DSH 的
- * `subprocess` 会 scrub 父环境，因此代理只能以**显式环境变量**注入子进程。
+ * gcloud 等子进程自己出网（Google OAuth + API），DSH 的 `subprocess` 会
+ * scrub 父环境，因此代理只能以**显式环境变量**注入子进程。
  *
  * 两处必须遵守的约束：
- * 1. 本插件的私有 MCP 桥绑定在 `127.0.0.1`，工具调用走 loopback。开了代理
- *    而没有 NO_PROXY，官方进程会把 MCP 请求也丢给代理，工具回合直接卡死。
- *    因此本地上地址始终并入 NO_PROXY，用户填的排除列表只做追加。
- * 2. 官方栈是 Python（google-api-core / requests → urllib）在 Windows 上运行，
+ * 1. 本地服务都在 loopback 上。开了代理而没有 NO_PROXY，子进程会把本地
+ *    请求也丢给代理。因此本地地址始终并入 NO_PROXY，用户填的排除列表只做追加。
+ * 2. gcloud 是 Python 栈（google-api-core / requests → urllib），Windows 上
  *    主要读**大写** `*_PROXY`；小写键是给可能存在的 POSIX 风格读取者兜底，
  *    两者都写以免出现「一半流量走代理、一半直连」。
  */
@@ -133,12 +132,12 @@ export function buildProxyEnv(settings: ProxySettings | undefined): NodeJS.Proce
  * 时的兜底。
  *
  * 为什么需要转发：DSH 的 `subprocess` 会 scrub 父环境，用户导出的 `*_PROXY`
- * **不会**自动到达官方子进程；不转发就会出现「宿主走代理、官方进程直连」的
+ * **不会**自动到达子进程；不转发就会出现「宿主走代理、子进程直连」的
  * 分裂路由（本机直连 Google 是不通的，表现为认证/模型请求超时）。
  *
  * 只转发用户确实写过的名字（大小写成对补齐），一个都没有时返回 undefined
- * （直连，不无中生有）。NO_PROXY 始终并入 loopback 条目：私有 MCP 桥与官方
- * OAuth 回调都在 127.0.0.1。
+ * （直连，不无中生有）。NO_PROXY 始终并入 loopback 条目：本地回调与服务
+ * 都在 127.0.0.1。
  */
 export function ambientProxyEnv(
   parent: Readonly<Record<string, string | undefined>> = process.env,

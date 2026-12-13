@@ -72,13 +72,7 @@ window.__ModuleLoader__.load({
     /** 逐模型设置：键是 DSH 选择器里的模型 ID，值是开关、默认档位、显示名与官方 ID 映射。 */
     const OVERRIDES_KEY = 'modelOverrides'
     const OVERRIDES_LABEL = msg('模型列表设置')
-    const EFFORT_OPTIONS = [
-      { value: '', label: msg('跟随官方') },
-      { value: 'low', label: msg('低') },
-      { value: 'medium', label: msg('中') },
-      { value: 'high', label: msg('高') },
-    ]
-    const EFFORT_IDS = new Set(EFFORT_OPTIONS.map((entry) => entry.value).filter(Boolean))
+    const EFFORT_IDS = new Set(['low', 'medium', 'high'])
     const MODALITY_LABELS = { text: msg('文本'), image: msg('图片'), audio: msg('音频'), video: msg('视频'), file: msg('文件') }
 
     /**
@@ -202,14 +196,6 @@ window.__ModuleLoader__.load({
       }
       return false
     }
-    /** 待保存的清理涉及的家族名：基线里有、草稿里没有的已退役键。 */
-    function retiredCleanupNames(latest, draft) {
-      const names = new Set()
-      for (const id of retiredOverrideKeys(latest)) {
-        if (!(id in rawOverrides(draft))) names.add(retirementForModel(id).name)
-      }
-      return [...names]
-    }
     function overrideFor(overrides, id) {
       const row = overrides && typeof overrides === 'object' ? overrides[id] : undefined
       return row && typeof row === 'object' ? row : {}
@@ -282,18 +268,17 @@ window.__ModuleLoader__.load({
           description ? h('p', null, description) : null),
         action ?? null)
     }
-    function TextField({ field, value, disabled, invalid, onChange }) {
+    function TextField({ field, value, disabled, onChange }) {
       const inputId = 'agy-setting-' + (React.useId?.() ?? field.key) + '-' + field.key
       return h('div', { style: { display: 'grid', gap: '4px', minWidth: 0 } },
         h('label', { htmlFor: inputId, style: { fontSize: '12.5px', fontWeight: 550 } }, t(field.label)),
         h(field.lines ? 'textarea' : 'input', {
-          id: inputId, name: field.key, type: field.numeric ? 'number' : 'text',
-          ...(field.numeric ? { min: field.min, max: field.max, step: 1 } : {}),
+          id: inputId, name: field.key, type: 'text',
           ...(field.lines ? { rows: 2 } : {}),
           disabled, value: value ?? '', placeholder: t(field.placeholder),
-          'aria-invalid': invalid || undefined, 'aria-describedby': field.hint ? inputId + '-hint' : undefined,
+          'aria-describedby': field.hint ? inputId + '-hint' : undefined,
           style: { ...ACTION, cursor: disabled ? 'not-allowed' : 'text', width: '100%', minHeight: '32px', boxSizing: 'border-box', background: 'transparent', opacity: disabled ? .55 : 1 },
-          onChange: (event) => onChange(field.numeric && event.target.value !== '' ? Number(event.target.value) : event.target.value),
+          onChange: (event) => onChange(event.target.value),
         }),
         field.hint ? h('small', { id: inputId + '-hint', className: 'agy-field-hint' }, t(field.hint)) : null)
     }
@@ -364,34 +349,14 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'grid', gap: '10px', paddingTop: '8px' } }, children))
     }
     function SettingsFields({ fields, draft, dirtyKeys, conflicts, disabled, editField }) {
-      const numericGrid = fields.length > 1 && fields.every((field) => field.numeric)
-      return h('div', { style: { display: 'grid', gap: '10px', gridTemplateColumns: numericGrid ? 'repeat(auto-fit, minmax(180px, 1fr))' : undefined } }, ...fields.map((field) => {
-        const onChange = (value) => {
-          const confirm = field.confirmOnEnable === true || typeof field.confirmOnEnable === 'string' ? field.confirmOnEnable : undefined
-          if (value === true && typeof confirm === 'string' && draft[field.key] !== true) {
-            const ask = globalThis.confirm
-            if (typeof ask === 'function' && !ask(confirm)) return
-          }
-          editField(field.key, value)
-        }
+      return h('div', { style: { display: 'grid', gap: '10px' } }, ...fields.map((field) => {
+        const onChange = (value) => editField(field.key, value)
         return field.checkbox
           ? h(SwitchField, { key: field.key, field, checked: draft[field.key], disabled, onChange })
           : field.options ? h(SelectField, { key: field.key, field, value: draft[field.key], disabled, onChange })
             : field.location ? h(LocationField, { key: field.key, field, value: draft[field.key], disabled, onChange })
-            : h(TextField, { key: field.key, field, value: draft[field.key], disabled, invalid: dirtyKeys.includes(field.key) && field.numeric && !Number.isSafeInteger(draft[field.key]), onChange })
+            : h(TextField, { key: field.key, field, value: draft[field.key], disabled, onChange })
       }))
-    }
-    function RetirementBadge({ retiring }) {
-      const monthDay = retiring.retireAt.slice(5)
-      const retired = isRetired(retiring)
-      const title = retiring.migration
-        ? t('官方将于 {date} 下线，建议改用 {migration}', { date: retiring.retireAt, migration: retiring.migration })
-        : t('官方将于 {date} 下线', { date: retiring.retireAt })
-      return h('span', {
-        title,
-        'aria-label': title,
-        className: 'agy-model-retirement',
-      }, retired ? t('已下线 {date}', { date: monthDay }) : t('即将下线 {date}', { date: monthDay }))
     }
     function GeminiNumberField({ name, value, min, max, step, disabled, placeholder, inputStyle, onEdit, 'aria-label': ariaLabel }) {
       const [text, setText] = React.useState(value === undefined ? '' : String(value))
@@ -487,14 +452,17 @@ window.__ModuleLoader__.load({
     /** 步骤引导：done/current/todo 三态，帮助首次使用串起跨区块的保存流程。 */
     function StepGuide({ items }) {
       const icon = { done: '✓', current: '→', todo: '·' }
+      // 只有第一条 current 是「当前步骤」；其余 current 按 todo 视觉呈现，aria、箭头与粗体同源。
+      const firstCurrent = items.findIndex(item => item.state === 'current')
+      const stateOf = (item, index) => item.state === 'current' && index !== firstCurrent ? 'todo' : item.state
       return h('ol', { className: 'agy-steps', 'aria-label': t('配置步骤'), style: { margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: '4px' } },
-        ...items.map((item) => h('li', { key: item.label, 'aria-current': item.state === 'current' ? 'step' : undefined,
+        ...items.map((item, index) => { const state = stateOf(item, index); return h('li', { key: item.label, 'aria-current': state === 'current' ? 'step' : undefined,
           style: { display: 'flex', gap: '8px', alignItems: 'baseline', fontSize: '12.5px',
-            color: item.state === 'done' ? 'var(--agy-text-secondary)' : 'inherit',
-            fontWeight: item.state === 'current' ? 600 : 400 } },
+            color: state === 'done' ? 'var(--agy-text-secondary)' : 'inherit',
+            fontWeight: state === 'current' ? 600 : 400 } },
           h('span', { 'aria-hidden': true, style: { width: '14px', flex: '0 0 auto', textAlign: 'center',
-            color: item.state === 'done' ? '#22c55e' : item.state === 'current' ? '#3b82f6' : 'inherit', opacity: item.state === 'todo' ? .5 : 1 } }, icon[item.state] ?? '·'),
-          h('span', { style: { opacity: item.state === 'todo' ? .65 : 1 } }, t(item.label)))))
+            color: state === 'done' ? '#22c55e' : state === 'current' ? '#2563eb' : 'inherit', opacity: state === 'todo' ? .5 : 1 } }, icon[state] ?? '·'),
+          h('span', { style: { opacity: state === 'todo' ? .65 : 1 } }, t(item.label))) }))
     }
 
     function GeminiModelParams({ row, override, disabled, onEdit, inputId, inputStyle, labelStyle }) {
@@ -557,9 +525,8 @@ window.__ModuleLoader__.load({
           temperature: undefined, reasoningEffort: undefined, stop: undefined }), style: { ...ACTION, justifySelf: 'start' } }, t('恢复参数默认')))
     }
 
-    function ModelOverrideRow({ row, override, disabled, onEdit, onRemove, rememberFocus, showEffort = true }) {
+    function ModelOverrideRow({ row, override, disabled, onEdit, onRemove, rememberFocus }) {
       const [expanded, setExpanded] = React.useState(false)
-      const retiring = row.retiring
       const enabled = override.enabled !== undefined ? override.enabled : defaultEnabledFor(row.id)
       const inputId = 'agy-model-' + row.id.replace(/[^\w.-]/g, '_')
       const labelStyle = { fontSize: 'var(--agy-text-caption)', color: 'var(--agy-text-secondary)' }
@@ -568,10 +535,9 @@ window.__ModuleLoader__.load({
       const publicId = row.id.replace(/^(?:aistudio-|vertex-ai-)/u, '')
       const toggleId = inputId + '-enabled'
       const editorId = inputId + '-editor'
-      const gemini = !showEffort
-      const caps = gemini ? geminiRowCapabilities(row, override) : undefined
-      const defaults = caps ? modelDefaultsSummary(caps) : ''
-      const custom = gemini ? modelCustomSummary(override) : ''
+      const caps = geminiRowCapabilities(row, override)
+      const defaults = modelDefaultsSummary(caps)
+      const custom = modelCustomSummary(override)
       const renamed = Boolean(override.name?.trim())
       const removeLabel = row.removeLabel ? t(row.removeLabel) : ''
       return h('div', { role: 'listitem', className: 'agy-model-row', 'data-enabled': enabled },
@@ -585,15 +551,10 @@ window.__ModuleLoader__.load({
           defaults ? h('p', { className: 'agy-model-defaults', title: defaults }, defaults) : null,
           h('div', { className: 'agy-model-aside' },
             h('span', { className: 'agy-model-tags' },
-              retiring ? h(RetirementBadge, { retiring }) : row.legacy ? h('span', { className: 'agy-model-legacy' }, t('旧版')) : null,
+              row.legacy ? h('span', { className: 'agy-model-legacy' }, t('旧版')) : null,
               row.inCatalog ? null : h('span', { className: 'agy-tag is-warn', title: t('上次读取的目录里没有这个模型。') }, t('不在目录')),
               renamed ? h('span', { className: 'agy-tag', title: t('官方名称：{name}', { name: row.name }) }, t('已改名')) : null,
               custom ? h('span', { className: 'agy-tag is-info', title: custom }, t('自定义 {summary}', { summary: custom })) : null),
-            showEffort ? h('select', { id: inputId + '-effort', name: 'model-effort-' + row.id, disabled, value: EFFORT_IDS.has(override.effort) ? override.effort : '',
-              'aria-label': t('{name} 默认思考档位', { name: displayName }),
-              onChange: (event) => onEdit(row.id, { effort: event.target.value }),
-              style: { ...inputStyle, width: 'auto', minHeight: '26px', padding: '2px 7px', fontSize: '12px', colorScheme: 'inherit', cursor: disabled ? 'not-allowed' : 'pointer' } },
-            ...EFFORT_OPTIONS.map((option) => h('option', { key: option.value, value: option.value, style: { color: 'CanvasText', backgroundColor: 'Canvas' } }, t(option.label)))) : null,
             h('button', { type: 'button', className: 'agy-quiet', 'aria-expanded': expanded, 'aria-controls': editorId,
               'aria-label': t('{name} 的参数', { name: displayName }), onClick: () => setExpanded(previous => !previous) },
             t(expanded ? '收起' : '参数')))),
@@ -611,7 +572,7 @@ window.__ModuleLoader__.load({
                   h('input', { id: inputId + '-target', name: 'model-target-' + row.id, type: 'text', disabled, value: override.target ?? '',
                     placeholder: t('留空自动路由'), onChange: (event) => onEdit(row.id, { target: event.target.value }), style: inputStyle }),
                   h('small', { className: 'agy-field-hint' }, t('仅当需要固定到某个上游型号时填写。')))))),
-          gemini ? h(GeminiModelParams, { row, override, disabled, onEdit, inputId, inputStyle, labelStyle }) : null,
+          h(GeminiModelParams, { row, override, disabled, onEdit, inputId, inputStyle, labelStyle }),
           h('div', { className: 'agy-model-facts' },
             h('span', null, t('模型 ID'), ' ', h('code', null, publicId)),
             row.inCatalog ? h('span', null, Number.isSafeInteger(row.contextWindow)
@@ -628,7 +589,7 @@ window.__ModuleLoader__.load({
               onClick: () => onRemove(row.id) }, removeLabel)) : null))
     }
 
-    function ModelOverrideList({ rows, overrides, disabled, onEdit, onRemove, showEffort = true, emptyHint, hiddenWarning }) {
+    function ModelOverrideList({ rows, overrides, disabled, onEdit, onRemove, emptyHint, hiddenWarning }) {
       const [query, setQuery] = React.useState('')
       const [filter, setFilter] = React.useState('all')
       const [page, setPage] = React.useState(0)
@@ -694,7 +655,7 @@ window.__ModuleLoader__.load({
           : null,
         shown.length
           ? h('div', { ref: list, role: 'list', className: 'agy-list' }, ...shown.map((row) => h(ModelOverrideRow, {
-            key: row.id, row, override: overrideFor(overrides, row.id), disabled, onEdit, onRemove, rememberFocus, showEffort,
+            key: row.id, row, override: overrideFor(overrides, row.id), disabled, onEdit, onRemove, rememberFocus,
           })))
           : h('p', { role: 'status', className: 'agy-empty' }, t('没有符合条件的模型。')),
         pageCount > 1 ? h('div', { className: 'agy-pagination', role: 'group', 'aria-label': t('模型分页') },
@@ -866,7 +827,7 @@ window.__ModuleLoader__.load({
           ? (scopeDirty ? h('p', { role: 'status' }, t('应用连接更改后可读取用量。')) : children) : null))
     }
 
-    function VertexCatalogAction({ readModels, disabled, scopeDirty, scope, mergeModels }) {
+    function VertexCatalogAction({ readModels, disabled, scopeDirty, scope, mergeModels, routeEnabled }) {
       const [state, setState] = React.useState({ busy: false })
       const active = React.useRef(false)
       const pending = React.useRef(false)
@@ -875,7 +836,7 @@ window.__ModuleLoader__.load({
         return () => { active.current = false }
       }, [])
       const pull = async () => {
-        if (!readModels || disabled || scopeDirty || pending.current) return
+        if (!readModels || disabled || scopeDirty || !routeEnabled || pending.current) return
         pending.current = true
         setState({ busy: true, text: msg('正在拉取 Vertex AI 模型…') })
         try {
@@ -897,7 +858,8 @@ window.__ModuleLoader__.load({
       return h(React.Fragment ?? 'div', null,
         h(SectionHeading, { title: t('Vertex AI 模型'), description: t('读取 Google 发布商目录不发送生成请求。模型实际可用性随项目和区域变化。'),
           action: h('button', { type: 'button', style: ACTION, 'aria-busy': state.busy || undefined,
-            disabled: !readModels || disabled || scopeDirty || state.busy, onClick: pull }, t('拉取模型')) }),
+            disabled: !readModels || disabled || scopeDirty || !routeEnabled || state.busy, onClick: pull }, t('拉取模型')) }),
+        !routeEnabled ? h('p', { role: 'status', className: 'agy-field-hint', style: { margin: '0 0 8px' } }, t('启用 Vertex AI 并应用更改后，才能拉取模型。')) : null,
         scopeDirty || state.text ? h('p', { role: 'status', style: { margin: '0 0 8px', overflowWrap: 'anywhere' } },
           scopeDirty ? t('请先应用连接更改，再拉取模型。') : t(state.text, state.params)) : null)
     }
@@ -1205,135 +1167,6 @@ window.__ModuleLoader__.load({
               : quotaOk && !quota.monitoringMessage ? h('p', { style: { margin: 0, opacity: .7 } }, t('Cloud Monitoring 未返回配额用量数据（Google 仅对部分项目导出）；请以控制台「配额与系统限制」为准。')) : null,
             quotaOk && quota.monitoringMessage ? h('p', { role: 'status', style: { margin: 0, opacity: .7 } }, t(quota.monitoringMessage)) : null) : null,
           !localOnly ? h(VertexPriceCatalog, { pricing, refreshing: pricingBusy, available: Boolean(readPricing), onRefresh: fetchPrices }) : null))
-    }
-
-    const ACP_FIELDS = [
-      { key: 'enabled', checkbox: true, label: msg('启用 Antigravity 子代理') },
-      { key: 'singleUser', checkbox: true, label: msg('我确认只有我能使用此 DSH、系统账户和 CLI 登录环境。') },
-      { key: 'standaloneTool', checkbox: true, label: msg('提供独立委派工具 subagent_antigravity'), hint: msg('关闭后仍可使用已配置的 OAR。') },
-      { key: 'executable', label: msg('官方 agy 可执行文件'), placeholder: msg('自动查找'), hint: msg('留空将在首次需要时查找或安装官方 CLI，也可填写宿主上的绝对路径。') },
-    ]
-    function mergeAcpSnapshot(form, snapshot, conflict = false) {
-      if (snapshot?.state === 'readonly') return { snapshot, edits: {}, conflict: false }
-      if (snapshot?.state !== 'available' && form.snapshot?.state === 'available') {
-        return { ...form, issue: snapshot ?? { state: 'unavailable' } }
-      }
-      if (form.snapshot?.state !== 'available') {
-        return { snapshot, edits: {}, conflict: false }
-      }
-      if (form.issue?.state === 'missing') conflict = true
-      const edits = { ...form.edits }
-      for (const [key, value] of Object.entries(edits)) {
-        if (value === snapshot[key]) delete edits[key]
-        else if (snapshot[key] !== form.snapshot[key]) conflict = true
-      }
-      return { snapshot, edits, conflict: (form.conflict || conflict) && Object.keys(edits).length > 0 }
-    }
-    function AntigravitySettingsPanel({ active, manager }) {
-      const initial = () => ({ snapshot: undefined, edits: {}, conflict: false })
-      const [form, setForm] = React.useState(initial)
-      const [busy, setBusy] = React.useState('')
-      const [notice, setNotice] = React.useState('')
-      const life = React.useMemo(() => ({ mounted: false, read: 0, saving: false }), [manager])
-      React.useEffect(() => {
-        life.mounted = true
-        setForm(initial()); setNotice(''); setBusy('')
-        return () => { life.mounted = false; ++life.read }
-      }, [life])
-      const read = React.useCallback(async () => {
-        if (life.saving) return
-        const request = ++life.read
-        setBusy('read'); setNotice('')
-        let snapshot
-        try { snapshot = manager ? await manager.read() : { state: 'unavailable' } }
-        catch { snapshot = { state: 'unavailable' } }
-        if (life.mounted && life.read === request) {
-          setForm(previous => mergeAcpSnapshot(previous, snapshot))
-          setBusy('')
-        }
-      }, [manager, life])
-      React.useEffect(() => {
-        if (active) void read()
-        return () => { ++life.read }
-      }, [active, read, life])
-      const snapshot = form.snapshot
-      const available = snapshot?.state === 'available'
-      const draft = { ...snapshot, ...form.edits }
-      const dirty = Object.keys(form.edits)
-      const locked = !available || Boolean(form.issue) || !snapshot.writable || Boolean(busy)
-      const needsConsent = draft.enabled && !draft.singleUser
-      const path = (draft.executable ?? '').trim()
-      const invalidPath = dirty.includes('executable') && path && (path.length > 4096
-        || !/^(?:\/|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(path) || /[\u0000-\u001f\u007f]/u.test(path))
-      const edit = (key, value) => {
-        if (locked || life.saving) return
-        setNotice('')
-        setForm(previous => {
-          const edits = { ...previous.edits, [key]: value }
-          if (previous.snapshot[key] === value) delete edits[key]
-          return { ...previous, edits, conflict: previous.conflict && Object.keys(edits).length > 0 }
-        })
-      }
-      const save = async () => {
-        if (locked || life.saving || !dirty.length || needsConsent || invalidPath || form.conflict) return
-        life.saving = true; ++life.read
-        setBusy('save'); setNotice('')
-        const values = Object.fromEntries(ACP_FIELDS.map(({ key }) => [key, key === 'executable' ? path : draft[key]]))
-        try {
-          const next = await manager.save(snapshot, values, () => life.mounted)
-          if (life.mounted) {
-            setForm({ snapshot: next, edits: {}, conflict: false })
-            setNotice(msg('ACP 组件设置已保存。'))
-          }
-        } catch (error) {
-          if (!life.mounted) return
-          let current
-          try { current = error?.snapshot ?? await manager.read() } catch { current = { state: 'unavailable' } }
-          if (life.mounted) setForm(previous => mergeAcpSnapshot(previous, current, error?.code === 'conflict'))
-          const outcomeShown = ACP_OUTCOMES[error?.code] && (current?.outcome === error.code || current?.state === error.code)
-          if (life.mounted && error?.code !== 'conflict' && !outcomeShown) {
-            setNotice(ACP_OUTCOMES[error?.code] ?? msg('保存失败。请核对宿主中的组件配置，再刷新重试。'))
-          }
-        } finally {
-          life.saving = false
-          if (life.mounted) setBusy('')
-        }
-      }
-      const visible = form.issue ?? snapshot
-      const state = busy === 'read' ? msg('正在读取 ACP 组件配置…')
-        : !visible ? '' : visible.state !== 'available' ? (visible.state === 'readonly' ? msg('此 Profile 的组件配置为只读。') : visible.state === 'missing'
-          ? msg('当前 Profile 中没有 Antigravity ACP 组件。请在插件页检查已安装的 Google One 包。')
-          : msg('宿主未提供可用的组件管理接口。请在插件页打开 Antigravity ACP。'))
-          : !snapshot.enabled ? msg('组件已关闭') : !snapshot.singleUser ? msg('组件已启用，尚未确认个人独占。') : msg('组件已启用，已确认个人独占。')
-      return h(React.Fragment, null,
-        h('section', { 'aria-label': 'Antigravity ACP' },
-          h(SectionHeading, { title: t('子代理委派'), description: t('父 Agent 将完整任务交给本机官方 agy acp，结果返回发起委派的对话。') }),
-          h('div', { style: { ...PANEL, display: 'grid', gap: '12px' }, 'aria-busy': Boolean(busy) },
-            h('p', { role: 'status', style: { margin: 0 } }, t(state)),
-            available && form.issue?.state !== 'readonly' ? h(React.Fragment, null,
-              snapshot.outcome !== 'readonly' && ACP_OUTCOMES[snapshot.outcome] ? h('small', { className: 'agy-field-hint' }, t(ACP_OUTCOMES[snapshot.outcome])) : null,
-              snapshot.writable ? null : h('small', { className: 'agy-field-hint' }, t('此 Profile 的组件配置为只读。')),
-              h(SettingsFields, { fields: ACP_FIELDS, draft, dirtyKeys: dirty, conflicts: [], disabled: locked, editField: edit }),
-              snapshot.enabled && dirty.length ? h('small', { className: 'agy-field-hint' }, t('保存更改或停用组件会中断正在执行的 Antigravity 子任务。')) : null,
-              needsConsent ? h('small', { className: 'agy-field-hint' }, t('启用委派前需确认由一人独占。多人或公共部署请关闭组件。')) : null,
-              invalidPath ? h('p', { role: 'alert' }, t('请填写官方 agy 的绝对路径，或留空使用自动查找。')) : null) : null,
-            form.conflict && !form.issue ? h('div', { role: 'alert' }, h('p', null, t('组件配置已在其他位置更改。请核对后选择保留草稿或采用宿主配置。')),
-              h('ul', null, ...ACP_FIELDS.filter(field => dirty.includes(field.key)).map(field =>
-                h('li', { key: field.key, style: { overflowWrap: 'anywhere' } }, t('宿主当前值：{field} · {value}', {
-                  field: t(field.label), value: field.checkbox ? t(snapshot[field.key] ? '已开启' : '已关闭') : snapshot[field.key] || t('自动查找'),
-                })))),
-              h('button', { type: 'button', style: ACTION, disabled: locked, onClick: () => setForm(previous => ({ ...previous, conflict: false })) }, t('保留 ACP 草稿'))) : null,
-            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
-              available && snapshot.writable ? h('button', { type: 'button', style: PRIMARY, disabled: Boolean(locked || !dirty.length || needsConsent || invalidPath || form.conflict), onClick: save }, t(busy === 'save' ? '保存中…' : '保存 ACP 设置')) : null,
-              dirty.length ? h('button', { type: 'button', style: ACTION, disabled: locked, onClick: () => { setForm(previous => ({ ...previous, edits: {}, conflict: false })); setNotice('') } }, t('采用宿主配置')) : null,
-              h('button', { type: 'button', style: ACTION, disabled: Boolean(busy), onClick: read }, t('刷新组件状态')),
-              dirty.length ? h('small', { role: 'status' }, t('{count} 项未保存', { count: dirty.length })) : null),
-            notice ? h('p', { role: 'status', style: { margin: 0 } }, t(notice)) : null)),
-        h('section', { 'aria-label': t('使用子代理') }, h(SectionHeading, { title: t('使用子代理') }),
-          h('ul', { className: 'agy-field-hint', style: { margin: 0, paddingInlineStart: '20px' } },
-            h('li', null, t('启用独立工具后，可在父对话调用 subagent_antigravity。使用 OAR 时，先将工具运行时别名 antigravity 映射到 google-one-antigravity。')),
-            h('li', null, t('若 CLI 提示未认证，请用运行 DSH 的系统用户在终端打开 agy 登录，再重新委派。')),
-            h('li', null, t('需要订阅额度时，在对话中请求 antigravity_usage。每次查询均需你批准。')))))
     }
 
     // Keep one allowlist and one value projection for the preview, the write, and its acknowledgement.
@@ -1665,14 +1498,6 @@ window.__ModuleLoader__.load({
 
       const save = React.useCallback(async () => {
         if (!view || !writable || loading || savingRef.current || dirty.current.size === 0) return
-        const invalid = FIELDS.find((field) => field.numeric && dirty.current.has(field.key)
-          && (!Number.isSafeInteger(draftRef.current[field.key]) || draftRef.current[field.key] < (field.min ?? 0) || (field.max !== undefined && draftRef.current[field.key] > field.max)))
-        if (invalid) {
-          setStatus({ kind: 'error', text: invalid.max === undefined
-            ? msg('{label}必须是不小于 {min} 的整数。')
-            : msg('{label}必须是 {min}–{max} 的整数。'), params: { label: invalid.label, min: invalid.min ?? 0, max: invalid.max } })
-          return
-        }
         savingRef.current = true
         setSaving(true)
         setStatus({ kind: 'busy', text: msg('应用中…') })
@@ -1758,7 +1583,7 @@ window.__ModuleLoader__.load({
       const advancedFor = (group) => FIELDS.filter((field) => field.group === group && !field.hidden && field.advanced)
       const fieldProps = { draft, dirtyKeys, conflicts, disabled: editingDisabled, editField }
        const tabsId = React.useId()
-       const pages = [['aistudio', t('AI Studio')], ['vertex', 'Vertex AI'], ['antigravity', 'Antigravity ACP']]
+       const pages = [['aistudio', t('AI Studio')], ['vertex', 'Vertex AI']]
        const tabId = (id) => `agy-settings-tab-${tabsId}-${id}`
        const panelId = (id) => `agy-settings-page-${tabsId}-${id}`
        const pageProps = (id) => ({ id: panelId(id), role: 'tabpanel', 'aria-labelledby': tabId(id),
@@ -1791,7 +1616,7 @@ window.__ModuleLoader__.load({
         : registered == null ? msg('路由状态未知') : routeRegistered ? msg('已注册') : msg('路由未注册')
       const routeReason = settingsPage === 'aistudio' && routeStatus === '路由未注册'
         ? !props.aistudioControl ? msg('AI Studio 组件未提供控制服务，请确认 Host 与 Client 版本一致。')
-          : aistudioKeyStatus?.status === 'ok' && !aistudioKeyStatus.configured ? msg('已开启但尚未保存 API key，保存密钥后路由才会注册。')
+          : aistudioKeyStatus?.status === 'ok' && !aistudioKeyStatus.configured ? msg('组件已启用但宿主尚未加载 AI Studio 路由，请刷新或重启后重试。')
             : aistudioKeyStatus?.status === 'ok' && aistudioKeyStatus.configured ? msg('凭据已配置但路由未注册，请检查 google-one-aistudio 组件是否启用。')
               : aistudioKeyStatus === undefined ? msg('正在读取凭据状态…')
                 : msg('无法读取凭据状态，可先重查凭据。')
@@ -1800,9 +1625,9 @@ window.__ModuleLoader__.load({
       const keyConfigured = aistudioKeyStatus?.status === 'ok' && aistudioKeyStatus.configured
       const aistudioSteps = [
         { label: msg('保存 Gemini API key（立即生效）'), state: keyConfigured ? 'done' : aistudioKeyStatus === undefined ? 'todo' : 'current' },
-        { label: msg('开启「使用 AI Studio」'), state: !keyConfigured ? 'todo' : baseline.current.aistudioEnabled ? 'done' : 'current' },
-        { label: msg('读取模型目录并勾选需要的模型'), state: !keyConfigured ? 'todo' : aistudioCatalog?.scope === scope ? 'done' : 'current' },
-        { label: msg('顶部「应用更改」使选择生效'), state: registered?.includes('aistudio') ? 'done' : aistudioCatalog?.scope === scope ? 'current' : 'todo' },
+        { label: msg('开启「使用 AI Studio」并应用更改'), state: baseline.current.aistudioEnabled ? 'done' : keyConfigured ? 'current' : 'todo' },
+        { label: msg('读取模型目录并勾选需要的模型'), state: aistudioCatalog?.scope === scope ? 'done' : keyConfigured ? 'current' : 'todo' },
+        { label: msg('顶部「应用更改」使选择生效'), state: registered?.includes('aistudio') ? 'done' : aistudioCatalog?.scope === scope && (baseline.current.aistudioEnabled || draft.aistudioEnabled) ? 'current' : 'todo' },
       ]
       const showAistudioSteps = registered != null && !registered.includes('aistudio') && aistudioKeyStatus !== undefined
       const vertexSteps = vertexSetupSteps()
@@ -1822,14 +1647,14 @@ window.__ModuleLoader__.load({
         h('header', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' } },
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 } },
             h('h2', { style: { margin: 0, fontSize: '20px', fontWeight: 700, lineHeight: 1.2, letterSpacing: '-.02em' } }, 'Google One'),
-            settingsPage === 'antigravity' ? null : h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '12px', opacity: .68 } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '12px', opacity: .68 } },
               h(StatusDot, { color: modeColor }),
               h('span', { role: 'status' }, pages.find(([id]) => id === settingsPage)[1] + ' · ' + t(routeStatus === '已注册' ? '已注册（选择器可列出模型，不代表已验证实际推理）' : routeStatus))),
             routeReason ? h('small', { className: 'agy-field-hint', style: { marginTop: '2px' } }, t(routeReason)) : null)),
-        h('div', { role: 'region', className: 'agy-save-region', 'aria-label': t('设置保存操作'), style: { position: 'sticky', top: 0, zIndex: 20, flexShrink: 0, margin: '-6px -6px 0', padding: '6px 0', display: saveVisible && settingsPage !== 'antigravity' ? 'grid' : 'none', gap: '6px', background: 'var(--dsh-surface, Canvas)' } },
+        h('div', { role: 'region', className: 'agy-save-region', 'aria-label': t('设置保存操作'), style: { position: 'sticky', top: 0, zIndex: 20, flexShrink: 0, margin: '-6px -6px 0', padding: '6px 0', display: saveVisible ? 'grid' : 'none', gap: '6px', background: 'var(--dsh-surface, Canvas)' } },
           h('div', { style: { display: 'grid', gap: '6px', padding: '10px 14px', borderRadius: '12px', backdropFilter: 'blur(12px)', border: count ? '1px solid rgba(59,130,246,.35)' : '1px solid var(--agy-line)', background: count ? 'rgba(59,130,246,.12)' : 'color-mix(in srgb, currentColor 6%, transparent)' } },
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
-            h('button', { type: 'button', onClick: save, disabled: editingDisabled || count === 0, 'aria-describedby': connectionRisk ? `agy-draft-risk-${tabsId}` : undefined, style: { ...PRIMARY, minHeight: '30px', padding: '4px 12px' } }, t(saving ? '应用中…' : count === 0 ? '应用更改' : count === 1 ? '应用 1 项更改' : '应用 {count} 项更改', { count })),
+            h('button', { type: 'button', onClick: save, disabled: editingDisabled || count === 0, 'aria-busy': saving || undefined, 'aria-describedby': connectionRisk ? `agy-draft-risk-${tabsId}` : undefined, style: { ...PRIMARY, minHeight: '30px', padding: '4px 12px' } }, t(saving ? '应用中…' : count === 0 ? '应用更改' : count === 1 ? '应用 1 项更改' : '应用 {count} 项更改', { count })),
             count ? h('button', { type: 'button', disabled: loading || saving, onClick: () => {
               discardDraft()
             }, style: { ...ACTION, minHeight: '30px', padding: '4px 10px' } }, t('放弃更改')) : null,
@@ -1851,7 +1676,7 @@ window.__ModuleLoader__.load({
             h(SectionHeading, { title: t('AI Studio') }),
             h('div', { style: PANEL },
               h(SettingsFields, { ...fieldProps, fields: fieldsFor('aistudio') }),
-              h('p', { className: 'agy-field-hint' }, t('AI Studio key 走你自己的 GCP 计费，与 agy 订阅额度无关。')),
+              h('p', { className: 'agy-field-hint' }, t('AI Studio key 走你自己的 GCP 计费。')),
               h(AdvancedFields, null,
                 h(SettingsFields, { ...fieldProps, fields: advancedFor('aistudio') })))),
           h('section', { 'aria-label': t('API key') },
@@ -1869,7 +1694,7 @@ window.__ModuleLoader__.load({
                 ' ', t('若需代理才能访问 Google，请展开页面底部的共享网络设置。'))
               : aistudioCatalog?.scope === scope ? h('p', { role: 'status', className: 'agy-field-hint' }, t('已从当前凭据读取 {count} 个模型。', { count: aistudioModels.length }))
               : keyConfigured === false && aistudioKeyStatus?.status === 'ok' ? h('p', { role: 'status', className: 'agy-field-hint' }, t('先在上方保存 API key，再读取目录。')) : null,
-            h(ModelOverrideList, { rows: aistudioRows, overrides: draft[OVERRIDES_KEY], disabled: editingDisabled, onEdit: editOverride, onRemove: removeModel, showEffort: false,
+            h(ModelOverrideList, { rows: aistudioRows, overrides: draft[OVERRIDES_KEY], disabled: editingDisabled, onEdit: editOverride, onRemove: removeModel,
               emptyHint: aistudioCatalog?.scope === scope ? msg('当前目录没有可显示的聊天模型。') : msg('配置凭据后可读取模型目录。'), hiddenWarning: '全部隐藏后，AI Studio 将从模型选择器消失。' })),
           h(UsageDisclosure, { active: settingsPage === 'aistudio', scopeDirty: studioScopeDirty, label: t('查看 AI Studio 用量') },
             h(AistudioUsagePanel, { key: studioIdentity + keyRevision, control: props.aistudioControl, credentialChanging: writingKey }))),
@@ -1889,8 +1714,9 @@ window.__ModuleLoader__.load({
                   h(SettingsFields, { ...fieldProps, fields: advancedFor('vertex') })) : null)),
           h('section', { 'aria-label': t('Vertex AI 模型') },
             settingsPage === 'vertex' ? h(VertexCatalogAction, { key: `${vertexUsageKey}:${vertexScopeDirty}`, readModels: props.readVertexModels,
-              scope: savedVertexScope, scopeDirty: vertexScopeDirty, disabled: editingDisabled, mergeModels: mergeVertexModels }) : null,
-            h(ModelOverrideList, { rows: vertexModelRows(draft.vertexModels), overrides: draft[OVERRIDES_KEY], disabled: editingDisabled, onEdit: editOverride, onRemove: removeModel, showEffort: false,
+              scope: savedVertexScope, scopeDirty: vertexScopeDirty, disabled: editingDisabled, mergeModels: mergeVertexModels,
+              routeEnabled: baseline.current.vertexEnabled === true }) : null,
+            h(ModelOverrideList, { rows: vertexModelRows(draft.vertexModels), overrides: draft[OVERRIDES_KEY], disabled: editingDisabled, onEdit: editOverride, onRemove: removeModel,
               emptyHint: msg('配置并启用连接后，拉取模型加入草稿，再应用更改。'), hiddenWarning: '全部隐藏后，Vertex AI 将从模型选择器消失。' }),
             h(AdvancedFields, { title: msg('手动添加模型 ID') },
               h(VertexModelAdder, { disabled: editingDisabled, existing: vertexModelLines(draft.vertexModels), onAdd: addVertexModel }))),
@@ -1898,8 +1724,7 @@ window.__ModuleLoader__.load({
             vertexUsageBlocked ? h('p', { role: 'status', className: 'agy-field-hint' }, t('应用连接更改后可读取用量。'))
               : h(UsageDisclosure, { key: vertexUsageKey, active: true, label: t('查看本机历史用量') }, vertexUsagePanel),
             h('p', { className: 'agy-field-hint', style: { margin: '4px 0 0' } }, t('仅显示本机今天已记录的用量。'))) : null),
-        h('div', pageProps('antigravity'), h(AntigravitySettingsPanel, { active: settingsPage === 'antigravity', manager: props.acpSettings })),
-        settingsPage === 'antigravity' ? null : h('details', { style: PANEL },
+        h('details', { style: PANEL },
           h('summary', { style: SUMMARY }, t('共享网络设置')),
           h('p', { className: 'agy-field-hint' }, t('AI Studio 与 Vertex AI 共用此代理。保存后，目录与请求使用新设置。')),
           h(SettingsFields, { ...fieldProps, fields: fieldsFor('network') })),
@@ -1908,7 +1733,7 @@ window.__ModuleLoader__.load({
     const PANEL = { padding: '12px 14px', borderRadius: '12px', border: '1px solid color-mix(in srgb, currentColor 12%, transparent)', background: 'color-mix(in srgb, currentColor 4%, transparent)' }
     const SUMMARY = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', cursor: 'pointer', listStyle: 'none' }
     const ACTION = { padding: '4px 12px', minHeight: '30px', borderRadius: '8px', border: '1px solid color-mix(in srgb, currentColor 20%, transparent)', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '12.5px', fontWeight: 500, cursor: 'pointer' }
-    const PRIMARY = { ...ACTION, background: '#3b82f6', border: '1px solid #3b82f6', color: '#fff', fontWeight: 500 }
+    const PRIMARY = { ...ACTION, background: '#2563eb', border: '1px solid #2563eb', color: '#fff', fontWeight: 500 }
     /** 给 promise 加超时：Host 侧异常时界面也要落到可读错误，而不是永远 pending。 */
     function withTimeout(promise, ms, message) {
       let timer
@@ -2023,7 +1848,7 @@ window.__ModuleLoader__.load({
       return value
     }
 
-    /** AI Studio 设置页控制 remote 声明（service 名 agyAistudio，与 agyQuota 并列合并进同一 $mount）。 */
+    /** AI Studio 设置页控制 remote 声明（service 名 agyAistudio，与 agyVertex 并列合并进同一 $mount）。 */
     const AGY_AISTUDIO_REMOTE = {
       package: CLIENT_PACKAGE,
       descriptors: [
@@ -2095,83 +1920,6 @@ window.__ModuleLoader__.load({
       invocation: { kind: 'direct' },
       parameters: [{ name: 'request', wire: 'request', source: 'json', codec: strictCodec(`${CLIENT_PACKAGE}#AgYVertexAuthRequest`, parseVertexAuthRequest) }],
       result: strictCodec(`${CLIENT_PACKAGE}#AgYVertexAuthResult`, parseVertexAuthResult),
-    }
-
-    const ACP_OUTCOMES = {
-      readonly: msg('此 Profile 的组件配置为只读。'),
-      'restart-required': msg('宿主要求重启。请重启 DSH，再刷新组件状态以确认生效。'),
-      overridden: msg('此组件受宿主配置覆盖。请在插件页检查当前生效的配置。'),
-      invalid: msg('宿主拒绝了组件设置。请核对单用户确认与官方 CLI 路径。'),
-    }
-    function parseAcpConfig(value) {
-      if (!value || typeof value.executable !== 'string' || typeof value.singleUser !== 'boolean'
-        || typeof value.standaloneTool !== 'boolean' || Object.keys(value).length !== 3) throw new TypeError('Invalid Antigravity component config')
-      return { executable: value.executable, singleUser: value.singleUser, standaloneTool: value.standaloneTool }
-    }
-    function parseAcpRequest(value, key) {
-      if (!value || typeof value.revision !== 'string' || !/^[0-9a-f]{64}$/.test(value.revision) || Object.keys(value).length !== 2) throw new TypeError('Invalid Antigravity component revision')
-      if (key === 'config') return { revision: value.revision, config: parseAcpConfig(value.config) }
-      if (typeof value.enabled !== 'boolean') throw new TypeError('Invalid Antigravity component switch')
-      return { revision: value.revision, enabled: value.enabled }
-    }
-    function parseAcpResult(value) {
-      if (!value || !['ok','missing','unavailable','readonly','conflict','invalid','error','restart-required','overridden'].includes(value.status)
-        || typeof value.writable !== 'boolean' || (value.enabled !== undefined && typeof value.enabled !== 'boolean')
-        || (value.revision !== undefined && (typeof value.revision !== 'string' || !/^[0-9a-f]{64}$/.test(value.revision)))) throw new TypeError('Invalid Antigravity component result')
-      return { status: value.status, writable: value.writable, ...(value.revision === undefined ? {} : { revision: value.revision }),
-        ...(value.enabled === undefined ? {} : { enabled: value.enabled }), ...(value.config === undefined ? {} : { config: parseAcpConfig(value.config) }) }
-    }
-    const ACP_DESCRIPTORS = [
-      ['read'], ['save', 'AntigravitySaveRequest', 'config'], ['setEnabled', 'AntigravityEnableRequest', 'enabled'],
-    ].map(([method, symbol, key]) => ({
-      id: `${CLIENT_PACKAGE}#agyAntigravity/${method}`, service: 'agyAntigravity', namespace: 'agyAntigravity', method,
-      invocation: { kind: 'direct' },
-      parameters: symbol ? [{ name: 'request', wire: 'request', source: 'json', codec: strictCodec(`${CLIENT_PACKAGE}#${symbol}`, value => parseAcpRequest(value, key)) }] : [],
-      result: strictCodec(`${CLIENT_PACKAGE}#AntigravityComponentResult`, parseAcpResult),
-    }))
-    function acpSnapshot(result) {
-      if (!result.config || typeof result.enabled !== 'boolean' || !result.revision) {
-        return { state: ['missing','readonly'].includes(result.status) ? result.status : 'unavailable' }
-      }
-      return { state: 'available', revision: result.revision, writable: result.writable, enabled: result.enabled, ...result.config, outcome: result.status }
-    }
-    function makeAcpSettings(ctx) {
-      const call = async (method, request) => {
-        const service = ctx.get('remote.agyAntigravity')
-        if (typeof service?.[method] !== 'function') return { status: 'unavailable', writable: false }
-        const reply = method === 'read' ? await withReadDeadline(() => service.read(), 15_000) : await service[method](request)
-        return parseAcpResult(unwrap(reply))
-      }
-      return {
-        read: async () => acpSnapshot(await call('read')),
-        async save(baseline, draft, active = () => true) {
-          let current = baseline
-          const write = async (method, values) => {
-            if (!active()) throw new Error('Antigravity settings view was disposed')
-            const result = await call(method, { revision: current.revision, ...values })
-            const next = acpSnapshot(result)
-            if (result.status !== 'ok' || next.state !== 'available') {
-              const error = new Error('Antigravity component write did not complete')
-              error.code = result.status
-              if (next.state === 'available' || ['readonly','missing'].includes(next.state)) error.snapshot = next
-              throw error
-            }
-            current = next
-          }
-          // Disable before editing a live component. Enable only after consent and settings were saved.
-          if (current.enabled && !draft.enabled) await write('setEnabled', { enabled: false })
-          const config = {}
-          for (const key of ['executable', 'singleUser', 'standaloneTool']) {
-            if (draft[key] !== baseline[key] && current[key] !== baseline[key] && current[key] !== draft[key]) {
-              throw Object.assign(new Error('Antigravity component settings changed'), { code: 'conflict', snapshot: current })
-            }
-            config[key] = draft[key] === baseline[key] ? current[key] : draft[key]
-          }
-          if (Object.keys(config).some(key => config[key] !== current[key])) await write('save', { config })
-          if (!current.enabled && draft.enabled) await write('setEnabled', { enabled: true })
-          return current
-        },
-      }
     }
 
     function parseVertexEmptyRequest(value) {
@@ -2354,9 +2102,8 @@ window.__ModuleLoader__.load({
              '@media (max-width:560px){.antigravity-settings-card .agy-model-head{grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"switch copy aside" "defaults defaults defaults"}.antigravity-settings-card .agy-model-defaults{text-align:left;white-space:normal}.antigravity-settings-card .agy-model-id{white-space:normal;overflow-wrap:anywhere}}',
              '@media (max-width:420px){.antigravity-settings-card .agy-model-head{grid-template-areas:"switch copy edit" "defaults defaults defaults" "tags tags tags"}.antigravity-settings-card .agy-model-aside{display:contents}.antigravity-settings-card .agy-model-aside>button{grid-area:edit}.antigravity-settings-card .agy-model-aside>select{grid-area:tags}.antigravity-settings-card .agy-model-aside>.agy-model-tags{grid-area:tags}.antigravity-settings-card :is(.agy-tier,.agy-quiet){min-height:36px}}',
              '.antigravity-settings-card .agy-model-row[data-enabled=false] .agy-model-name{color:var(--agy-text-secondary)}',
-             '.antigravity-settings-card .agy-model-legacy,.antigravity-settings-card .agy-model-retirement{font-size:var(--agy-text-caption);font-weight:600;padding:0 8px;border:1px solid var(--agy-line-strong);border-radius:99px;white-space:nowrap}',
-             '.antigravity-settings-card .agy-model-legacy{color:var(--agy-text-secondary);background:var(--agy-surface)}',
-             '.antigravity-settings-card .agy-model-retirement,.antigravity-settings-card .agy-model-warning{color:color-mix(in srgb,var(--agy-warn-text) 55%,currentColor)}',
+             '.antigravity-settings-card .agy-model-legacy{font-size:var(--agy-text-caption);font-weight:600;padding:0 8px;border:1px solid var(--agy-line-strong);border-radius:99px;white-space:nowrap;color:var(--agy-text-secondary);background:var(--agy-surface)}',
+             '.antigravity-settings-card .agy-model-warning{color:color-mix(in srgb,var(--agy-warn-text) 55%,currentColor)}',
              '.antigravity-settings-card .agy-model-warning{margin:0;font-size:var(--agy-text-caption)}',
              '.antigravity-settings-card .agy-model-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:var(--agy-text-caption);color:var(--agy-text-secondary)}',
               '.antigravity-settings-card .agy-tabs{display:flex;flex-wrap:wrap;gap:2px 4px;border-bottom:1px solid var(--agy-line)}',
@@ -2365,7 +2112,7 @@ window.__ModuleLoader__.load({
             '.antigravity-settings-card .agy-tab[aria-selected=true]{opacity:1;font-weight:600;border-bottom-color:var(--agy-accent)}',
              '.agy-usage-type{--agy-usage-copy-size:13px;--agy-usage-heading-size:15px;--agy-usage-value-size:16px;font-family:inherit;font-size:var(--agy-usage-copy-size);line-height:1.5}',
              '.agy-usage-type :is(button,table){font-family:inherit;font-size:inherit;line-height:inherit}',
-             '.agy-usage-type .agy-usage-heading,.antigravity-settings-card .agy-usage-type .agy-section-heading h3{font-size:var(--agy-usage-heading-size);font-weight:650;line-height:1.4}',
+             '.antigravity-settings-card .agy-usage-type .agy-section-heading h3{font-size:var(--agy-usage-heading-size);font-weight:650;line-height:1.4}',
              '.agy-usage-type .agy-usage-number{font-size:var(--agy-usage-value-size);font-weight:650;font-variant-numeric:tabular-nums}',
              '.agy-usage-type .agy-usage-secondary{color:color-mix(in srgb,currentColor 78%,transparent)}',
             '.antigravity-settings-card .agy-list{display:flex;flex-direction:column;border:1px solid var(--agy-line);border-radius:12px;background:var(--agy-surface);overflow:hidden}',
@@ -2375,26 +2122,26 @@ window.__ModuleLoader__.load({
             '.antigravity-settings-card .agy-switch:checked{background:var(--agy-accent)}',
             '.antigravity-settings-card .agy-switch:checked::after{transform:translateX(16px)}',
             '.antigravity-settings-card .agy-switch:disabled{opacity:.85;cursor:not-allowed}',
-            '.antigravity-settings-card .agy-fold summary::-webkit-details-marker{display:none}',
-            '.antigravity-settings-card .agy-fold summary::before{content:"▸";font-size:11px;margin-right:6px;display:inline-block;transition:transform .15s ease}',
-            '.antigravity-settings-card .agy-fold[open] summary::before{transform:rotate(90deg)}',
+            '.antigravity-settings-card details>summary{min-height:32px;align-content:center}',
+            '.antigravity-settings-card details>summary::-webkit-details-marker{display:none}',
+            '.antigravity-settings-card details>summary::before{content:"▸";font-size:11px;margin-right:6px;flex:0 0 auto;display:inline-block;transition:transform .15s ease}',
+            '.antigravity-settings-card details[open]>summary::before{transform:rotate(90deg)}',
              '.antigravity-settings-card :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid var(--agy-accent);outline-offset:2px}',
              '.antigravity-settings-card .agy-disclosure{display:flex;width:100%;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--agy-line);border-radius:8px;background:var(--agy-surface);color:inherit;font:inherit;cursor:pointer;text-align:start}',
               '.antigravity-settings-card .agy-tab:focus-visible,.antigravity-settings-card .agy-disclosure:focus-visible{outline:2px solid var(--agy-accent);outline-offset:-2px}',
               '.antigravity-settings-card .agy-change-scope{font-size:var(--agy-usage-copy-size,13px);overflow-wrap:anywhere}.antigravity-settings-card .agy-change-scope>summary{width:fit-content;max-width:100%;cursor:pointer;font-weight:600}',
               '.antigravity-settings-card .agy-change-scope ul{margin:4px 0 0;padding-inline-start:1.4em}.antigravity-settings-card .agy-change-scope[open]{max-height:30vh;overflow-y:auto}',
-              '@media (max-width:480px){.antigravity-settings-card :is(.agy-vertex-overview,.agy-vertex-history,.agy-save-region,.agy-tabs) button,.antigravity-settings-card button.agy-disclosure{min-height:44px!important;max-width:100%;white-space:normal}.antigravity-settings-card .agy-change-scope>summary{min-height:44px;align-content:center}.antigravity-settings-card .agy-vertex-overview{min-width:0;overflow-wrap:anywhere}}',
+              '@media (max-width:480px){.antigravity-settings-card button,.antigravity-settings-card button.agy-disclosure{min-height:44px!important;max-width:100%;white-space:normal}.antigravity-settings-card details>summary{min-height:44px;align-content:center}.antigravity-settings-card .agy-vertex-overview{min-width:0;overflow-wrap:anywhere}}',
               '.antigravity-settings-card .agy-usage-scroll:focus-visible{outline:2px solid var(--agy-accent);outline-offset:-2px}',
               '@media (max-width:480px){.antigravity-settings-card .agy-usage-table{table-layout:fixed}.antigravity-settings-card .agy-usage-table :is(th,td){overflow-wrap:anywhere;vertical-align:top}.antigravity-settings-card .agy-usage-table thead th:nth-child(1){width:7.5em}.antigravity-settings-card .agy-usage-table thead th:nth-child(2){width:7.5em}}',
               '@media (max-width:480px),(max-height:540px){.antigravity-settings-card .agy-save-region:has(.agy-change-scope[open]){position:static!important}.antigravity-settings-card .agy-change-scope[open]{max-height:none;overflow:visible}}',
-              '@media (prefers-reduced-motion:reduce){.antigravity-settings-card .agy-switch,.antigravity-settings-card .agy-switch::after,.antigravity-settings-card .agy-fold summary::before{transition:none}}',
+              '@media (prefers-reduced-motion:reduce){.antigravity-settings-card .agy-switch,.antigravity-settings-card .agy-switch::after,.antigravity-settings-card details>summary::before{transition:none}}',
             '.antigravity-settings-card button:disabled{cursor:not-allowed;opacity:.45}',
           ].join('')
           document.head.appendChild(style)
           return () => style.remove()
         }, 'antigravity: scoped control styles')
         const aistudioControl = makeAistudioControlReader(ctx)
-        const acpSettings = makeAcpSettings(ctx)
         const readVertexModels = makeVertexModelsReader(ctx)
         const readVertexAuth = request => {
           const service = ctx.get('remote.agyVertex')
@@ -2409,7 +2156,7 @@ window.__ModuleLoader__.load({
         try {
           const mounted = ctx.remote.$mount({
             package: CLIENT_PACKAGE,
-            descriptors: [...AGY_AISTUDIO_REMOTE.descriptors, AGY_VERTEX_MODELS, AGY_VERTEX_AUTH, AGY_VERTEX_USAGE, AGY_VERTEX_QUOTAS, AGY_VERTEX_PRICING, ...ACP_DESCRIPTORS],
+            descriptors: [...AGY_AISTUDIO_REMOTE.descriptors, AGY_VERTEX_MODELS, AGY_VERTEX_AUTH, AGY_VERTEX_USAGE, AGY_VERTEX_QUOTAS, AGY_VERTEX_PRICING ],
           })
           ctx.effect(() => mounted, 'google-one: mount remote')
         } catch (error) {
@@ -2424,7 +2171,7 @@ window.__ModuleLoader__.load({
                   id: 'google-one',
                   order: 42,
                   label: () => 'Google One',
-                  inject: () => ({ remote: ctx.remote, acpSettings, aistudioControl, readVertexModels, readVertexAuth, readVertexUsage, readVertexQuotas, readVertexPricing }),
+                  inject: () => ({ remote: ctx.remote, aistudioControl, readVertexModels, readVertexAuth, readVertexUsage, readVertexQuotas, readVertexPricing }),
                 },
                 GoogleOneSettingsCard,
               ),

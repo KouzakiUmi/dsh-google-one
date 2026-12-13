@@ -1,7 +1,7 @@
 import type { GenerateOptions, PreparedAdapterCall, StreamChunk } from '@deepseek-ai/dsh-llm'
 
 /**
- * 本插件是**转发型适配器**：请求选项由 DSH 构造后原样转给 ACP 会话或代理线，
+ * 本插件是**转发型适配器**：请求选项由 DSH 构造后转给各 Gemini API 路由，
  * 用途（`purpose`）的取值由需求方决定，不归本包声明。
  *
  * `dsh-llm` 0.2.2 起把 `GenerateOptions.purpose` 收敛为各生产者包声明进
@@ -11,12 +11,6 @@ import type { GenerateOptions, PreparedAdapterCall, StreamChunk } from '@deepsee
  * `session-title` 等用途保持可表达、可比较。
  */
 export type AdapterRequestOptions = GenerateOptions<string>
-
-/** Pool mode guard applies before dispatch, not to an ACP prompt already in flight. */
-export type AcpRequestOptions = AdapterRequestOptions & { admissionSignal?: AbortSignal }
-
-/** 回合归属判定只需要请求的会话身份与用途。 */
-export type AdapterRequestOwner = Pick<AdapterRequestOptions, 'sessionId' | 'purpose'>
 
 /**
  * 准备结果的流入口按同一放宽口径声明。

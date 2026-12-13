@@ -100,7 +100,8 @@ describe('宿主兼容性声明', () => {
 
   it('核心运行模块由宿主提供，不是插件私带的生产依赖', () => {
     const names = peers.map(([name]) => name)
-    expect(names).toEqual(expect.arrayContaining(['dsh-attachment', 'dsh-credentials', 'dsh-llm', 'dsh-subprocess', 'dsh-typert-protocol'].map(name => `@deepseek-ai/${name}`)))
+    // 精确集合：加回多余 peer（如已移除的 subagent 链）或漏掉现有 peer 都会失败。
+    expect([...names].sort()).toEqual(['dsh-attachment', 'dsh-credentials', 'dsh-llm', 'dsh-subprocess', 'dsh-typert-protocol'].map(name => `@deepseek-ai/${name}`).sort())
     expect(Object.keys(manifest.dependencies).filter(isHostCheckedPeer)).toEqual([])
     for (const name of names) expect(manifest.devDependencies[name], name).toBe(coreBaseline)
   })

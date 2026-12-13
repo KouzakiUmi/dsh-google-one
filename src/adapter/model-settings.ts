@@ -1,10 +1,10 @@
 /**
  * 模型目录和生成请求的逐模型用户设置。
  *
- * 设计边界（与 ACP v1 契约对齐）：
- * - 目录条目只来自会话 `configOptions` 与官方 CLI 的只读清单，用户设置**不新增**
- *   自造模型，只作用于已观测到的条目；映射的 `target` 仍由官方 agent 判定是否
- *   接受，未登记 ID 不会被这里静默改写成别的模型。
+ * 设计边界：
+ * - 目录条目只来自各路由的实时目录发现，用户设置**不新增**自造模型，只作用于
+ *   已观测到的条目；映射的 `target` 原样写入请求，由上游判定是否接受，
+ *   未登记 ID 不会被这里静默改写成别的模型。
  * - 停用是「不列入选择器」，不是删除目录条目：已知模型的显示名、上下文容量与
  *   路由仍保留，避免重新启用时退回裸 ID。
  * - 旧版和已公告退役的家族默认关闭；只有显式布尔开关覆盖所在路由的默认值。
@@ -32,7 +32,7 @@ export interface ModelCapacity {
 export type ModelEffort = 'low' | 'medium' | 'high'
 const EFFORTS: readonly ModelEffort[] = ['low', 'medium', 'high']
 
-/** 标准 Gemini 请求档位，独立于 ACP / agy 的路由档位。 */
+/** 标准 Gemini 请求档位。 */
 export const GEMINI_REASONING_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const
 export type GeminiReasoningEffort = typeof GEMINI_REASONING_EFFORTS[number]
 
@@ -134,7 +134,7 @@ export function modelDisplayName(settings: ReadonlyMap<string, ModelSetting>, id
 }
 
 /**
- * 决定写入 ACP 的官方模型 ID。
+ * 决定写入上游请求的官方模型 ID。
  *
  * 顺序：显式 `target` 映射 → 家族 + 档位路由（`route` 回调）。
  * 档位取「本次显式选择」优先，其次该模型的默认档位，最后交给路由回调决定默认。

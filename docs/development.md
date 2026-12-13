@@ -17,17 +17,16 @@
 | [`src/proxy/`](https://github.com/KouzakiUmi/dsh-google-one/tree/main/src/proxy/) | 只剩端点无关的 Gemini HTTP 共享层：`gemini-stream.ts`（SSE 迭代、块组装、usage / finish / 错误码映射）、`gemini-parts.ts`（块与 replay 片段）、`transport.ts`（生成流与普通响应预算）。代理模式本体已移除 |
 | [`src/runtime/`](https://github.com/KouzakiUmi/dsh-google-one/tree/main/src/runtime/) | 通用运行时：宿主错误构造（`llm-error.ts`）、代理环境解析（`proxy-env.ts`）、代理感知 fetch（`proxied-fetch.ts`）、日志脱敏（`redact.ts`）、模型快照（`model-snapshot.ts`） |
 | [`src/colab/`](../src/colab/) | Colab 命名运行时发现与管理、脚本和 Notebook 执行、工作区上传与附件下载。组件按宿主生命周期管理审批与子进程。 |
-| [`src/antigravity/`](../src/antigravity/) | 独立的一次性 ACP 子代理。为一个完整任务准备官方 CLI、创建会话、处理请求及进程退出 |
 | [`src/client.js`](https://github.com/KouzakiUmi/dsh-google-one/blob/main/src/client.js) | 惰性 CommonJS 客户端与设置卡片；无 Node 原生导入。构建时由 [`scripts/client-bundle.mjs`](https://github.com/KouzakiUmi/dsh-google-one/blob/main/scripts/client-bundle.mjs) 把 `@include` 的 [`src/client-i18n/`](https://github.com/KouzakiUmi/dsh-google-one/tree/main/src/client-i18n) 片段内联成单文件 |
 | [`src/client-i18n/`](https://github.com/KouzakiUmi/dsh-google-one/tree/main/src/client-i18n) | 客户端界面 i18n：`core.js`（`t()` / `msg()` 与语言判定）、`en-ui.js`（界面英文字典）、`en-host.js`（Host 固定状态文本的英文字典）；键是中文原文，缺译回落中文。新增文案必须同步字典，`tests/client-i18n.test.ts` 会拦截缺项与占位符不一致 |
 | [`src/settings.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/main/src/settings.ts) | 完整 Config 与默认值；`LIVE_SETTING_KEYS` 只含保留的即时字段 |
 | [`model-catalog-policy.ts`](../src/adapter/model-catalog-policy.ts) | 各路由共用的聊天型号过滤、代际默认和显示名整理，构建时注入独立客户端 |
 | [`src/adapter/gemini-payload.ts`](../src/adapter/gemini-payload.ts) | AI Studio 与 Vertex AI 共用的标准 Gemini REST 请求构造 |
 | [`src/adapter/gemini-control-policy.ts`](../src/adapter/gemini-control-policy.ts) | 已确认型号的参数能力表；Host 解析与客户端按同一 REST 版本取档位和容量 |
-| [`cordis.patch.yml`](../cordis.patch.yml) | Host、AI Studio、Vertex AI、Colab 与 Antigravity 委派组件的装载和默认启用状态 |
+| [`cordis.patch.yml`](../cordis.patch.yml) | `google-one`、`google-one-aistudio`、`google-one-vertex`、`google-one-colab` 四个组件的装载和默认启用状态 |
 | [`tests/`](https://github.com/KouzakiUmi/dsh-google-one/tree/main/tests/) | 隔离 runtime、真实 React renderer 与回归测试 |
 
-模型 provider ID 为 `aistudio` 和 `vertex-ai`。`google-one-antigravity` 注册到宿主的子代理服务。接入 OAR 时，工具按已配置的别名启动此提供方；官方 CLI 的权限请求交由本插件处理。[接入说明](antigravity.md)
+模型 provider ID 为 `aistudio` 和 `vertex-ai`。Colab 工具由独立的组件行装载，不注册模型 provider。
 
 ## 依赖与契约基准
 
@@ -38,14 +37,17 @@
 | DSH `dsh-llm` / `dsh-subprocess` / `dsh-typert-protocol` | 宿主 peer；开发基准 `0.2.3-alpha.3` | 共享宿主模块；工作区同版运行类型检查和测试 |
 | `dsh-attachment` | 宿主 peer；开发基准 `0.2.3-alpha.3` | 附件服务仍按功能注入；Colab 附件写入使用 |
 | `dsh-credentials` | 宿主 peer；开发基准 `0.2.3-alpha.3` | 提供 AI Studio 凭据引用校验；密钥由宿主凭据服务管理 |
-| `dsh-subagent` / `dsh-tool-subagent` | 可选宿主 peer，开发基准 `0.2.3-alpha.3` | 注册 Antigravity 提供方与独立委派工具；OAR 使用同一个子代理注册表 |
 | Cordis | 开发依赖 `4.2.0-alpha.2` | 生命周期与注入契约 |
 | undici | `8.12.3` | 本包直接依赖，两条 HTTP 路由的代理感知 fetch；SOCKS5 可能输出实验性 API 警告 |
 | React / test renderer | `18.3.1` | Client 使用宿主 React；renderer 是测试开发依赖，不是生产私带的 UI 运行时 |
 
-0.1.0 随旧模型适配器移除了 `@agentclientprotocol/sdk`、`@modelcontextprotocol/sdk`、`@cortexkit/antigravity-auth-core` 和 `yauzl` 的运行时依赖。当前子代理直接实现 ACP v1 的 stdio 客户端，启动官方 `agy acp`。安装器按 Google 发布清单下载对应平台的 CLI，并核对 SHA-512。[协议实现](../src/antigravity/session.ts) · [CLI 安装器](../src/antigravity/install.ts)
+0.1.0 随旧模型适配器移除了 `@agentclientprotocol/sdk`、`@modelcontextprotocol/sdk`、`@cortexkit/antigravity-auth-core` 和 `yauzl` 的运行时依赖。
 
-各 `dsh-*` peer 使用 `>=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0`（0.1.57 起放行 `rc.1 / rc.2` 并拒绝 `rc.3 / rc.4`；0.2.3-alpha.3 起并入 `0.2.3` 预发布线，仍拒绝 `0.2.3-alpha.2` 与更早、下一补丁预发布），Cordis 使用 `~4.1.0 || ~4.2.0-alpha.2`。npm 校验实际解析到的 peer；DSH 用 Core 自身的版本校验 `dsh-*` 范围。`<0.2.4-0` 排除下一补丁的预发布版。类型与测试所用的 DSH 包也固定为同一基准，锁文件测试会检查间接依赖，桌面探针会检查编译产物使用宿主模块。更新锁文件后用 Linux 目标的 `npm ci --dry-run --ignore-scripts` 复检可选平台依赖。
+区分宿主版本、安装条件和实际验证范围：
+
+- **宿主版本**：本包声明 `engines.dsh` 为 `>=0.2.2-rc.1 <0.3.1-0`。支持该字段的 DSH 宿主仅按此范围判定插件版本兼容性，不再叠加 `dsh-*` peer 范围。
+- **npm 安装条件**：各 `dsh-*` peer 使用 `>=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0`，Cordis 使用 `~4.1.0 || ~4.2.0-alpha.2`。npm 校验实际解析到的 peer。
+- **开发与验证**：类型与测试使用上表的固定版本，不能据此认定整个声明范围都已实机验证。锁文件测试会检查间接依赖，桌面探针会检查编译产物使用宿主模块。更新锁文件后用 Linux 目标的 `npm ci --dry-run --ignore-scripts` 复检可选平台依赖。
 
 ## 构建与本地打包
 
@@ -62,30 +64,13 @@ npm pack
 
 **本包的构建由 `npm run check` 显式执行。** 打包清单收录编译产物、组件 patch、语言文件、Profile 迁移脚本及文档。npm 会收录 `docs/` 内的本地草稿；从干净工作副本打包，并在安装前核对文件清单。
 
-检查 tarball 的包名 / 版本、导出入口、客户端、patch 和文档后，再通过目标 DSH 插件管理入口安装。工作区构建、包内容检查、Profile 安装、启用与真实调用分别验证。
+检查 tarball 的包名 / 版本、四个组件入口（主入口、`./aistudio`、`./vertex`、`./colab`）、客户端、patch、语言资源和文档后，再通过目标 DSH 插件管理入口安装。工作区构建、包内容检查、Profile 安装、启用与真实调用分别验证。
 
-主包构建包含 Colab 和 Antigravity 的 Host 入口。要用本机 DSH NEXT 验证组件装载，请让 `DSH_NODE_EXECUTABLE` 指向安装的 Desktop Electron，并将环境变量 `DSH_INSTALL_DIR` 设为该安装的 `resources/app.asar` 路径。下列 Git Bash 命令在隔离环境运行，使用模拟任务与响应。
+要用本机 DSH NEXT 验证组件装载，请让 `DSH_NODE_EXECUTABLE` 指向安装的 Desktop Electron，并将环境变量 `DSH_INSTALL_DIR` 设为该安装的 `resources/app.asar` 路径。下列 Git Bash 命令在隔离环境运行。
 
 ```sh
 ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 ```
-
-## Antigravity 委派验证
-
-本机对照的宿主为 DSH NEXT 2.0.25-next、Core 0.2.3-alpha.3。回归验证覆盖两层：组件加载与委派入口，以及模拟 ACP 会话的初始化、单次文本任务、权限和终态。保持 AI Studio / Vertex AI 的模型 selector 与工具委派分别验收。
-
-2026-12-05 在 Windows 空白用户目录运行原版 `agy acp`（CLI 1.5.19），以 `dsh-google-one` 身份协商到 ACP v1；`session/new` 返回未登录错误 `-32000`，未发送生成请求。桌面安装包中的独立委派工具与 OAR 工具均在隔离宿主中将任务转交到 `google-one-antigravity`，测试使用模拟的任务投递服务。
-
-同日在另一空白 Windows 用户目录运行插件的自动安装入口。它从 Google 下载了 252,955,888 字节的 CLI，通过发布清单的 SHA-512 校验后安装。实际运行 `agy --version` 得到 `1.5.24`，`agy acp --help` 声明支持 stdio。第二次查找复用同一可执行文件。在空白账号环境中，`agy usage --json` 以状态码 1 退出并提示认证。已登录用户的实际余额和桌面审批交互仍待验收。
-
-| 场景 | 核对方法 |
-|---|---|
-| 关闭、新装及旧配置 | 载入 bundle 并关闭子代理；此时不应下载、启动 CLI 或触发登录。旧 `acpEnabled`、`proxyMode` 和模型目录不能隐式启用委派。 |
-| 设置页 | 用关闭的组件打开「Google One → Antigravity ACP」，核对启停、独占声明、独立工具和 CLI 路径。使用隔离配置测试保存、重新读取、权限不足和并发更改。实际用户环境可编辑再撤销草稿，保留其原有独占声明和组件状态。 |
-| 安装和身份 | 在临时用户环境验证已安装复用、缺程序时自动安装及安装失败。确认官方 CLI 负责登录，组件没有订阅凭据读取和私有额度 HTTP 调用。 |
-| 模拟 ACP | 每个任务使用真实插件身份和新会话，查看收到的任务、官方权限选项、一次性批准、拒绝和取消；断开或限流后检查是否重复派发。 |
-| 订阅额度 | 逐次确认人工批准后通过 CLI 1.5.22+ 的 `usage --json` 取数。模拟旧版本、缺少额度、意外输出和包含用户标识的 JSON，检查不会执行 prompt、透传自由文本或泄露账号。 |
-| 真实账号与桌面 | 在独占测试账号和临时工作区，分别批准及拒绝一个需请求权限的文件改动，对照实际差异；取消进行中的任务，验证父 Agent 收到的终态。确认独立工具与 OAR 都将结果交回发起它的父 Agent。该项待实机验收。 |
 
 ## 0.3.1：计量与存储回归
 
@@ -109,7 +94,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 
 1. 使用隔离的模拟 Host，切入已启用的 Vertex，核对页首的本机请求数和已知费用；先收起明细，再刷新本地用量和推进定时器。全程配额调用数、强制取价调用数都应为零。
 2. 分别点击两个联网按钮：一次配额查询不触发取价；取新价后应重新估算，但不触发配额查询。换范围、离开原页时丢弃迟到结果；不把旧价格、未知费用或仅内存历史显示为已确认的零。
-3. 跨两个模型页修改配置，展开更改范围，比对字段与实际提交；不能把密钥、代理地址或凭据路径写进摘要。核对只读、撤销、外部配置更新和独立的密钥/ACP 保存。
+3. 跨两个模型页修改配置，展开更改范围，比对字段与实际提交；不能把密钥、代理地址或凭据路径写进摘要。核对只读、撤销、外部配置更新和独立的密钥保存。
 
 手机端设计复核后补充：空日主标题优先说明「本机未记录到请求」，已知零金额只在次行；模型明细的费用列紧跟模型，横向区域可由键盘聚焦。宽度不超过 480 CSS 像素时，展开更改范围会解除置顶及内部滚动，核对清单和表单共用同一条滚动路径。这是样式规则和组件语义验证，不是已安装手机界面的像素实测。
 
@@ -131,7 +116,6 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 | Vertex 凭据边界 | `tests/vertex-adc.test.ts`、`tests/vertex-remote.test.ts` 使用隔离文件与模拟 HTTP/子进程，核对显式来源、获取令牌的行为和状态投影。真实 Google 项目逐一验证四种方式、IAM 与计费权限仍需单独执行。 |
 | Colab 工具 | `tests/colab.test.ts`、`tests/colab-sessions.test.ts` 和 `tests/colab-files.test.ts` 使用模拟运行时验证审批、命名目标、创建与回收、代码执行、文件范围、附件与传输完整性。CLI 命令依据 0.8.0，上游支持 Linux/macOS。真实 Colab 配额、VM 分配、Notebook 输出、文件传输和停止后的资源释放仍需授权账号验收。[Colab 验证范围](colab.md#验证范围) |
 | 本机 Desktop | 在 DSH NEXT 2.0.25-next / Core 0.2.3-alpha.3 的真实设置窗口核对侧栏和页内标题均为 Google One。Vertex 下拉菜单显示四种来源，试选服务账号会显示路径输入、暂停检查未保存的凭据；撤销可恢复原来源。此检查未发起 Google 推理。 |
-| 发行包 | 产物应含五个组件入口、组件元数据与语言文件。用 `npm pack --dry-run --json` 核对文件清单，从实际 tarball 安装到隔离 Profile 才能核实装载。正式发布由 GitHub Actions 在版本标签上运行测试、检查 npm 包内容并通过 OIDC 发布。 |
 
 ## 0.1.0 历史验证矩阵
 
@@ -167,8 +151,6 @@ node scripts/preview-ui.mjs
 
 脚本在 `.local-preview/` 生成交互页面。要在手机上试新版 Vertex，直接打开单文件 `google-one-settings-demo.html`：它把真实客户端和模拟宿主装在一起，不用启动服务器，演示按钮不连接 Google，也不修改 Profile，请勿输入真实密钥。`settings-vertex-first-run.html`、`settings-vertex-partial.html` 和 `settings-vertex-unpriced.html` 分别提供首次接入、部分估算和没有本地价目的场景。`settings-first-run.html` / `settings-error.html` 是 AI Studio 的首次和失败场景，`settings-vertex-light.html` 可比对浅色主题。
 
-`settings-antigravity-first-run.html` 显示默认关闭的 ACP 组件。`settings-antigravity.html` 和 `settings-antigravity-oar.html` 分别显示独立工具与仅 OAR 的配置。其余四个 ACP 预览分别覆盖所有者只读、访客、组件缺失和宿主管理服务不可用。访客看不到宿主 CLI 路径。浏览器验证在 360 与 760 像素宽度切换中英文和深浅主题，共检查 56 种组合。
-
 预览加载本地 React 与构建自 `src/client.js` 的真实组件，模拟 DSH 设置、目录与凭据服务。可操作页签、草稿、保存、模型和用量控件；这些操作只改变预览数据。通过浏览器调整宽度与主题，检查长路径、按钮、键盘焦点及状态提示。Desktop 原生设置壳、真实云身份、项目权限与账单需在各自环境中另行验收。
 
 ### 历史验证记录
@@ -201,6 +183,5 @@ npm view dsh-google-one@0.1.24 version gitHead dist --json
 - [DSH 插件安装](https://deepseek-harness.github.io/deepseek-harness/en/develop/basic/publish#install-into-a-profile)与 [Desktop README](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)：公共 CLI 与桌面管理所有权；本次通过 Context7 检索，对照项目声明。公开主线不是已安装旧版本的保证。
 - [Vertex AI 认证](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/gcp-auth)与 [ADC 文件格式](https://cloud.google.com/docs/authentication/application-default-credentials)：`vertexServiceAccountKey` 与 ADC 查找链的行为按 Google 库的顺序对齐；`gcloud auth application-default print-access-token` 的输出只按 token 形态校验，不解析其它结构。
 - [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)：本次 Context7 的 npm CLI 资料与官方页面交叉核对。`npm trust` 配置命令的版本门槛不同于既有工作流发布，不混淆这两者。
-- 新子代理使用 Google 公开的 ACP stdio 接口。旧版的额度、特定模型目录与凭据文件格式只作为历史证据。[官方 ACP 文档](https://antigravity.google/docs/cli/acp) · [Google 补充条款 §6](https://antigravity.google/terms)
 
 文档查证、静态检查、隔离测试、打包核查、真实调用和部署验收各自独立，不能互相代替。

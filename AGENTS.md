@@ -2,17 +2,17 @@
 
 本文件是 `dsh-google-one` 的项目级入口：说明项目目的、需求与验收标准、设计取舍、实现边界与维护约定。详细契约见 [`README.md`](README.md) 与 [`docs/`](docs/)。
 
-## 当前项目与 Antigravity 委派
+## 当前项目
 
-`0.3.1` 的设置页标题是 **Google One**。AI Studio 手动 key 直接写宿主凭据库，引用名和模型配置分别随设置草稿保存。Vertex AI 通过 `vertexAuthMode` 选择来源，客户端与 Host 保持相同的旧配置推断。只读来源状态与显式令牌检查共享 `agyVertex.authStatus`，输出限于来源、项目、区域、状态和脱敏提示。目录读取、路由注册和推理权限各自验证。
+当前设置页标题为 **Google One**。AI Studio 手动 key 直接写宿主凭据库，引用名和模型配置分别随设置草稿保存。Vertex AI 通过 `vertexAuthMode` 选择来源，客户端与 Host 保持相同的旧配置推断。只读来源状态与显式令牌检查共享 `agyVertex.authStatus`，输出限于来源、项目、区域、状态和脱敏提示。目录读取、路由注册和推理权限各自验证。
 
-- `aistudio` 和 `vertex-ai` 是 DSH 模型 provider。Colab 与 Antigravity 子代理各自独立启停，默认关闭。模型参数、模型目录与设置总线仍限各自的 Gemini API 路由。
-- 「设置 → Google One → Antigravity ACP」管理 `google-one-antigravity` 组件本身的配置。ACP 草稿和保存与 Gemini API 分开。查看设置只需 Host 提供的组件配置，CLI 的安装、委派、额度读取仍由相应的工具调用触发。
-- `google-one-antigravity` 向 DSH 子代理服务注册。每次委派在工作区中创建一个原版 `agy acp` 会话，只传入独立任务的文本。官方 Agent 推理并选择工具，DSH 转交它发出的单次操作权限请求，并将终态和结果投递给父 Agent。[子代理接入与配置](docs/antigravity.md)
-- 只在单人独占、子进程服务位于本机的环境启用该组件。首次需要 CLI 时，插件可安装经 Google 发布清单校验的 CLI。登录始终由用户使用同一系统账号在终端运行 `agy` 完成，缺少认证时组件给出指引。订阅凭据与后端访问完全由官方 CLI 管理。手动刷新额度经本次批准后执行 `agy usage --json`（1.5.22+）。[官方 ACP 文档](https://antigravity.google/docs/cli/acp) · [Google 补充条款 §6](https://antigravity.google/terms)
-- 变更受影响的 Host、打包和委派协议时，使用模拟 ACP 进程验证批准、拒绝、失败和取消；真实账号与 DSH GUI 的结果单独记录。[开发与验证](docs/development.md)
+- `google-one` 提供共享设置；`google-one-aistudio` 与 `google-one-vertex` 分别注册 `aistudio` 与 `vertex-ai` 模型 provider，两条 Gemini API 路由各自验证，可同时启用。
+- `google-one-colab` 是独立启停的工具组件，默认关闭，不参与模型路由。
+- 因上游条款执行带来的账号封禁风险，`0.4.0` 移除了 `0.3.0` 引入的 Antigravity ACP 子代理。包自带的 `google-one-antigravity` 行随升级消失，普通覆盖会被跳过，无需处理。若 Profile 用 `insert` 另行添加且仍启用该行，升级前在「插件」页停用该组件，或备份 Profile 的 `cordis.patch.yml` 后移除对应的插入项，不要卸载整个 Google One 包。自定义的 OAR `antigravity` 别名映射也应一并清理。[升级步骤](docs/configuration.md#从-03x-升级到-040) · [更新记录](docs/changelog.md)
+- AI Studio 与 Vertex AI 的逐模型默认值经 `modelOverrides` 保存，界面兼容性与请求构包共用 [`gemini-control-policy.ts`](src/adapter/gemini-control-policy.ts)。整份 map 参与草稿脏值与冲突判断，规范化后比较；提交时只发改动过的顶层字段。
+- 版本与验证范围见 [README 兼容性矩阵](README.md#兼容性与验证范围)；宽 peer 范围是安装条件，不是全部 Core / 平台实机兼容证明。自定义 LLM 错误统一经 [`llmError`](src/runtime/llm-error.ts) 构造，新宿主走 `fromFailure`，没有工厂方法的旧宿主走原构造函数。
 
-以下旧版设计记录中的 ACP 模型选择器、代理模式、MCP 工具桥、凭据准备、额度查询与编排在 0.1.0 移除。这些历史规则仅用于核对旧代码，不是新子代理的实现要求。当前组件与维护入口以本节、[组件清单](cordis.patch.yml)和[配置说明](docs/configuration.md)为准。
+以下历史章节保留 0.1.0 之前的记录。旧 ACP 模型选择器、代理模式、MCP 工具桥、凭据准备、额度查询与编排均在 0.1.0 移除；这些章节不代表当前行为。当前组件与维护入口以本节、[组件清单](cordis.patch.yml)和[配置说明](docs/configuration.md)为准。
 
 ## 历史项目目的（0.1.0 移除之前）
 
@@ -28,7 +28,7 @@
 
 npm 包名 `dsh-google-one`、provider ID `antigravity-acp` / `antigravity-proxy` / `aistudio` / `vertex-ai`、内部插件名 `google-one` / `antigravity-proxy-router` / `google-one-aistudio` / `google-one-vertex` 不混用。
 
-## 历史模型适配器需求与验收标准
+## 历史模型适配器需求与验收标准（0.1.0 移除之前）
 
 已确认的产品要求：
 
@@ -42,7 +42,7 @@ npm 包名 `dsh-google-one`、provider ID `antigravity-acp` / `antigravity-proxy
 
 验收以「目标符合性 + 关键使用流程 + 实际运行证据」共同判断，不以测试通过替代真实账号与 GUI 验收。
 
-## 关键设计取舍
+## 历史设计取舍（0.1.0 移除之前）
 
 - **Google 原生模型参数**：AI Studio 与 Vertex AI 的逐模型默认值继续走 `modelOverrides`；界面兼容性与请求构包共用 [`gemini-control-policy.ts`](src/adapter/gemini-control-policy.ts)，根据实际线模型和 API 版本暴露能力，不复用 ACP / 代理的档位。原生 DSH 模型契约接收上下文、默认输出和思考档位；温度、停止序列默认值由请求构造层按需应用。
 - **模型目录只观测，不自造**：ACP 模式目录来自会话 `configOptions` 与官方 CLI 只读清单；代理模式由 [`model-catalog.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/d639e1c6a9547a48ed5a8ee21baba9614d73cc67/src/proxy/model-catalog.ts) 将支持的模型与当前账户的可用项取交集，排除上游停用项。审计快照之外的 Hydrogen 和 Neon 只按已观测档位派发，不借用其他家族的容量和能力。用户设置（`modelOverrides`）只作用于已存在的条目。唯一例外是受约束的合成条目 `antigravity-orchestrator`：只有配置的 planner 与 executor 都已在当前目录可见时才出现，它是插件编排入口而不是观测到的上游模型，条件不满足时不出现在选择器里。
@@ -66,7 +66,7 @@ npm 包名 `dsh-google-one`、provider ID `antigravity-acp` / `antigravity-proxy
 - **代理模式 MALFORMED_FUNCTION_CALL 有界重试**：上游 finishReason `MALFORMED_FUNCTION_CALL` 是模型侧工具参数校验失败（流无合法 functionCall），非本包构包 400。[`adapter.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/d639e1c6a9547a48ed5a8ee21baba9614d73cc67/src/proxy/adapter.ts) 仅在**未出块**且未取消时经内部 `malformed-function-call` 传输错误重试一次（`MAX_MALFORMED_RETRIES=1`），耗尽才按该码错误收尾；已出块不重试以免重复文本。诱因多为开放 map / 无 properties 的 object 工具参数（上游模型缺陷）；schema 净化丢弃 `maxItems` 缓解部分变体，但不把开放 object 降格为字符串（不改工具语义）。
 - **AI Studio 是独立第三路由，不进互斥仲裁**：`aistudio` 与 ACP / 代理并存（服务用户自备 Gemini key 可达的不同模型），自有设置总线 [`settings-bus.ts`](src/aistudio/settings-bus.ts)（`antigravityAistudioSettings`），开关 `aistudioEnabled` 保存即注册 / 注销，不触碰 `modeBus`。解析层共享 [`gemini-stream.ts`](src/proxy/gemini-stream.ts)（SSE 迭代、块组装、usage / finish / 错误码映射）；[`payload.ts`](src/aistudio/payload.ts) 为标准 Gemini 构造提供 AI Studio replay 校验，不把 agy 哨兵、Claude 特例或图片 offload 带进标准请求。鉴权用 `x-goog-api-key` 头（非 `?key=`），key 经宿主 `credentials` 接缝按引用名 `aistudioCredentialRef`（默认 `AISTUDIO_API_KEY`）按操作解析，不进设置明文 / 日志 / URL；credentials 缺席或 key 未配置时报 AUTH 可读态。出网用普通代理感知 fetch（无端点白名单，标准 Google REST 不需 agy 伪装）。模型目录实时发现（`GET /v1beta/models`，过滤 `generateContent` 文本模型并按线模型名排除音乐 / TTS / 图像 / 视频等非聊天模态），目录键带 `aistudio-` 前缀，`belongsToMode` 排除其进 ACP / 代理二元编辑器。默认启用口径「只开 4」：仅 Gemini 4 系默认进选择器、其余默认关可显式启用（host `endpoints.ts aistudioDefaultEnabled` 与 client 内置同口径函数由测试锁定；`model-settings.ts` 的可选默认启用谓词保证仅改显示名不误启用），模型表启用项置顶。设置页有专属 **AI Studio Tab**（独立开关 + 引用名 + 手动 API key 输入 + 专属模型表）：手动 key 经 `agyAistudio.setKey` 写宿主 credentials（trim 后写入、只写不回显），`keyStatus` 只返回掩码预览；模型表 `aistudioModelRows` 从实时目录 + `aistudio-` 覆盖键建行，复用 `ModelOverrideList`，原生 Google 思考档位在「参数」内按实际 API 型号展示，与 ACP / 代理共用 `editOverride` / 草稿保存路径。`agyAistudio`（models / setKey / keyStatus）描述符合并进同一个 Host contribution 与客户端单次 `$mount`。设计稿与偏差见 [`docs/aistudio-provider-design.md`](docs/aistudio-provider-design.md)。
 
-## 实现边界
+## 历史实现边界（0.1.0 移除之前）
 
 - 协议约束不是 OS 沙箱；ACP fs / terminal 与未知原生权限请求一律拒绝。
 - ACP 权限提示路由集中在 [`permission-handoff.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/d639e1c6a9547a48ed5a8ee21baba9614d73cc67/src/adapter/permission-handoff.ts)：保留旧版元数据和固定标题格式；新版 CLI 的名称和标题须唯一匹配当前会话的桥工具。工具摘要不参加参数诊断，执行仍取自已鉴权的 MCP `tools/call`，由 DSH 审批。
@@ -84,23 +84,20 @@ npm 包名 `dsh-google-one`、provider ID `antigravity-acp` / `antigravity-proxy
 
 ## 维护约定
 
-- 字段以 [`src/settings.ts`](src/settings.ts) 的 `Config` 为唯一来源；`LIVE_SETTING_KEYS` 只管理即时字段。设置卡片只编辑即时字段与 `modelOverrides`（逐模型编辑器），并以指引块列出普通配置字段名（并发、二进制、各段超时）——宿主只把 volatile 字段投影进设置文档，也会拒绝 `mutate` 非 volatile 路径，把它们渲染成可编辑控件只会得到「值不是真值、保存整批失败」；`proxyBypass` 仅保留配置兼容性、不显示控制项（有测试锁定）。
-- 编排核心只在 [`src/orchestrator/`](https://github.com/KouzakiUmi/dsh-google-one/tree/d639e1c6a9547a48ed5a8ee21baba9614d73cc67/src/orchestrator) 实现（计划解析、触发判定、提示词、状态存储）；代理与 ACP 适配器只做接入，不改写这些纯逻辑。`orchestrator` 作为整份对象字段参与草稿脏值与冲突判断，与 `modelOverrides` 同模式。
-- 附属功能模块只在 [`src/features/`](https://github.com/KouzakiUmi/dsh-google-one/tree/d639e1c6a9547a48ed5a8ee21baba9614d73cc67/src/features) 实现，作为独立于核心 ACP / 代理两条生成链路的可插拔能力（Google One / Google AI Pro 订阅的附属项，如图像生成）。契约分三块：`types.ts`（`FeatureSpec` / `FeatureMount` / `FeatureContext`，模块只经注入的 `FeatureContext` 与宿主通信，不直引适配器内部类）、`registry.ts`（`FEATURE_SPECS` 规格表 + `FEATURE_MOUNTS` 实现表，**加载期双向校验**：有规格无实现 / 有实现无规格 / 重复 id 都直接抛错，阻断装载、不静默失效；`createFeatureRegistry` 按开关与当前生成模式差量 mount/unmount，`sync` 的 `force` 选项用于宿主能力后到时先卸载再重挂，纯逻辑可独立单测）、`feature-runtime.ts`（装配进宿主生命周期：订阅 `modeBus` 与 `loader/volatile-update` 的 `features`，即时同步不重载宿主；暴露 `resync(force)` 供宿主在 tools / attachments 后到时补挂；dispose 卸载全部）。`FeatureContext` 暴露宿主能力钩子：`declareEndpoints`（仅放行 https + 已知 Google 域，`validateFeatureEndpoints` 纯校验；端点白名单的实际消费在代理传输层 wire-identity，已含 Cloud Code Assist 生成方法）、`catalogChanged`、`proxyCredential`、`readImage`、`registerTool`（注册 DSH 工具，tools 服务缺席返回 undefined、模块降级）、`attachments`（惰性 getter，`saveImage`/`saveFile` 写入面）、`proxyTransport`（复用宿主行 agy 线传输，固定头序，通用 fetch 会重排头不能替代）。`features` 是 volatile 即时字段（进 `LIVE_SETTING_KEYS` 与 `liveHostConfig` getter），整份字典参与草稿脏值与冲突判断，与 `modelOverrides` / `orchestrator` 同模式。新增功能 = 在 `specs.ts` 加 `FeatureSpec` + 在 `mounts.ts` 登记 mount + client.js 内置 `FEATURES` 显示元数据（id / defaultEnabled 与 host 由 `tests/client-loader.test.ts` 锁定一致），三处缺一即加载期报错。已接入的 `image-gen`（`compatibleModes: ['proxy']`）注册 `agy_image_generate` 工具，走工具路径生成图片（不经过核心 SSE 解析、不改 5 处 image 输出过滤、不把图像模型塞进 DSH 模型选择器），协议口径对齐同 auth-core 版本的 `dsh-tool-antigravity` 0.5.2；视频等尚未在规格表登记，避免给出未验证的能力入口（AI Studio 是独立组件行，不在 features 工具框架内）。
-- 模型默认、旧版标记、非聊天型号过滤和显示名整理集中在 [`model-catalog-policy.ts`](src/adapter/model-catalog-policy.ts)，构建时经 [`client-bundle.mjs`](scripts/client-bundle.mjs) 注入独立客户端。AI Studio 与 Vertex AI 默认只开 Gemini 4；ACP / 代理继续保留其他聊天模型的原默认（历史 Gemini 和退役家族关闭）。[`model-settings.ts`](src/adapter/model-settings.ts) 负责覆盖值；配置 schema 不填充 `enabled`，以区分默认取值与显式开关。ACP 的设置目录包含未启用的已观测聊天模型，宿主选择器只读取已启用项。
-- 代理模式的线身份、传输、凭据、payload 与路由分别在 [`src/proxy/`](src/proxy/) 下独立模块；模式总线（`mode-bus.ts`）是互斥语义的唯一实现处。端点无关的 Gemini 流解析共享层在 [`gemini-stream.ts`](src/proxy/gemini-stream.ts)，代理与 AI Studio 同消费，改动须以两链路测试全绿为门槛。
-- AI Studio 独立 provider 只在 [`src/aistudio/`](src/aistudio/) 实现（`endpoints.ts` / `payload.ts` / `discovery.ts` / `replay.ts` / `adapter.ts` / `settings-bus.ts` / `remote.ts` / `index.ts`）；组件行经 `cordis.patch.yml` 第三行与 `package.json` 的 `./aistudio` 导出装载，弱注入宿主设置总线 `antigravityAistudioSettings` 与可选 `credentials`。新增即时字段同步 `LIVE_SETTING_KEYS` / `liveHostConfig` getter / client `FIELDS` 三处（一致性由测试锁定），新增 UI 文案同步 `client-i18n/en-ui.js` 字典。
-- 客户端 [`src/client.js`](src/client.js) 不得导入 Node 原生模块；`remote.settings` / `remote.llm` 必须逐个声明注入。一个包只注册一次 Host Typert contribution、只执行一次客户端 `$mount`，合并 `agyQuota`、`agyProxyAccount` 与 `agyAistudio` 描述符；宿主拒绝重复 package-face / Remote package 身份。
-- 插件设置页与额度药丸通过 `ctx.locale` 订阅 DSH 当前语言，中文语言显示简体中文，其他语言回落英文；动态通知保留原文键与参数，在渲染时翻译，切换不重挂设置草稿。当前宿主原生模型选择器只接收字面字符串，目录的思考档位以英文显示，路由 ID 不随语言变化。
+- 字段以 [`src/settings.ts`](src/settings.ts) 的 `Config` 为唯一来源；`LIVE_SETTING_KEYS` 只管理即时字段。宿主只把 volatile 字段投影进设置文档，也会拒绝 `mutate` 非 volatile 路径。`proxyBypass` 保留配置兼容性，不显示控制项。
+- 模型默认、旧版标记、非聊天型号过滤和显示名整理集中在 [`model-catalog-policy.ts`](src/adapter/model-catalog-policy.ts)，构建时经 [`client-bundle.mjs`](scripts/client-bundle.mjs) 注入独立客户端。AI Studio 与 Vertex AI 默认只开 Gemini 4；[`model-settings.ts`](src/adapter/model-settings.ts) 负责覆盖值，配置 schema 不填充 `enabled`，以区分默认取值与显式开关。
+- AI Studio 独立 provider 只在 [`src/aistudio/`](src/aistudio/) 实现（`endpoints.ts` / `payload.ts` / `discovery.ts` / `replay.ts` / `adapter.ts` / `settings-bus.ts` / `remote.ts` / `index.ts`）；组件行 `google-one-aistudio` 经 `./aistudio` 导出装载，使用宿主设置总线 `antigravityAistudioSettings` 与可选 `credentials`。新增即时字段同步 `LIVE_SETTING_KEYS` / `liveHostConfig` getter / client `FIELDS` 三处（一致性由测试锁定），新增 UI 文案同步 `client-i18n/en-ui.js` 字典。
+- 客户端 [`src/client.js`](src/client.js) 不得导入 Node 原生模块；`remote.settings` / `remote.llm` 必须逐个声明注入。一个包只注册一次 Host Typert contribution、只执行一次客户端 `$mount`，合并 `agyAistudio` 与 `agyVertex` 描述符；宿主拒绝重复 package-face / Remote package 身份。
+- 插件设置页通过 `ctx.locale` 订阅 DSH 当前语言，中文语言显示简体中文，其他语言回落英文；动态通知保留原文键与参数，在渲染时翻译，切换不重挂设置草稿。当前宿主原生模型选择器只接收字面字符串，目录的思考档位以英文显示，路由 ID 不随语言变化。
 - 行为改动后同步更新 `docs/changelog.md`、`docs/configuration.md`、`docs/reference.md` 与 `docs/development.md` 的验证矩阵，并核对 `scripts/preview-kit.mjs` 的离线预览夹具。
 - client 退役日期用例以 `vi.setSystemTime` 和本地日历时间固定测试时钟，并在用例结束时恢复。`scripts/preview-ui.mjs` 将真实客户端与 React 装入离线页面，使用模拟宿主提供已配置、首次使用、失败三类场景。修改控件后重新生成并核对预览。[预览方法](docs/development.md#离线界面预览)
 - 验证入口：`npm run typecheck`、`npm test`、`npm run build`（`npm run check` 顺序执行三者）。DSH 核心模块的运行时导入使用宿主 peer，不加入生产 `dependencies`；开发和测试用同一套 Core 版本。依赖更新还需复检 Linux 目标的 npm 锁文件。
-- Vertex AI 存放于 [`src/vertex/`](src/vertex/)，经 `antigravityVertexSettings` 接收即时配置；项目与区域留空先读宿主 `GOOGLE_CLOUD_*`，再读 `VERTEXAI_*`，区域最后兜底 `global`。`agyVertex.models` 合并进已有 Typert contribution，用同一 ADC 分页读取 Model Garden 发布商目录；用户拉取后把候选合并到模型草稿，保存才进入 `vertex-ai-` 选择器，手填条目保留。目录读取不发推理，与实际生成区域可用性分开。与 AI Studio 共用标准 [Gemini 请求构造](src/adapter/gemini-payload.ts)，各自校验 replay 来源；三条 Gemini HTTP 路由共享 SSE 组装层。
+- Vertex AI 存放于 [`src/vertex/`](src/vertex/)，经 `antigravityVertexSettings` 接收即时配置；项目与区域留空先读宿主 `GOOGLE_CLOUD_*`，再读 `VERTEXAI_*`，区域最后兜底 `global`。`agyVertex.models` 合并进已有 Typert contribution，用同一 ADC 分页读取 Model Garden 发布商目录。拉取的候选合并到草稿，保留手填条目；保存后，选择器以原始 Google 模型 ID 列出已启用且符合区域条件的模型。`vertex-ai-` 前缀只用于内部目录与配置键及旧会话别名。目录读取不发推理，与实际生成区域可用性分开。与 AI Studio 共用标准 [Gemini 请求构造](src/adapter/gemini-payload.ts)和 [SSE 组装层](src/proxy/gemini-stream.ts)，各自校验 replay 来源。
 - Vertex 位置与模型的关系由 [`location-models.ts`](src/vertex/location-models.ts) 单点定义（`global` 全量、`us` / `eu` 为 Flash 线加 Gemini 4、单区域仅 2.5 线，上游实测快照，因为 Vertex 没有按位置列出模型的接口）：目录发现按所选位置过滤候选，选择器按同一张表过滤已配置项，`resolveModel` 仍接受手填 ID。
 - [`src/vertex/adc.ts`](src/vertex/adc.ts) 负责 `auto`、`service-account`、`environment`、`gcloud` 四种鉴权方式。旧配置没有模式且已有密钥路径时沿用 `service-account`。显式文件和环境变量凭据必须保留选择的身份，所有获取到的访问令牌仅在 Host 中使用。[模式行为](docs/configuration.md#vertex-ai-凭据来源)
-- Vertex 403 由 [`adapter.ts`](src/vertex/adapter.ts) 的 `readForbiddenGate` 分类：`eligible paid billing account` 报「需要合格付费账单账号」，`aiplatform.endpoints.predict` 报「缺少 `roles/aiplatform.user`」，其余 403 保持通用文案；上游原话不进入错误消息。
-- ACP 与代理模式已于 0.1.0 整体移除（`acpEnabled` / `proxyMode` 等键不再被读取，残留在旧配置里会被忽略），插件只保留 AI Studio 与 Vertex AI 两条标准 API 路由。旧版含插件直接使用订阅凭据和把 Antigravity 用作 DSH 模型 provider 的路径；当前条款及新子代理设计见 README；`src/index.ts` 不再有 `syncModeRoutes` 的互斥仲裁。
+- Vertex 生成请求的 HTTP 403 由 [`adapter.ts`](src/vertex/adapter.ts) 的 `analyzeVertexError` 分类：`eligible paid billing account` 提示需要合格的付费账单账号，`aiplatform.endpoints.predict` 提示缺少 `roles/aiplatform.user`，两者直接报 `FORBIDDEN`。其余 403 按账号级限流处理，尚未输出内容时依次等待 1、2、3 分钟重试，耗尽后报 `RATE_LIMIT`。上游原话不进入错误消息。
+- 旧 ACP 模型路由与代理模式已于 0.1.0 整体移除，`acpEnabled` / `proxyMode` 等残留键不再被读取；`src/index.ts` 不再有 `syncModeRoutes` 的互斥仲裁。
 - [AI Studio](src/aistudio/usage.ts) 和 [Vertex](src/vertex/usage.ts) 的日汇总经[私有账本](src/runtime/usage-ledger.ts)按身份、派发日和模型保存；分钟窗口及限流详情不落盘。只在真正派发时计请求；累计回执按字段替换，缺字段不能冒充零。宿主 `outputTokens` 包含思考；Vertex 估价的正文和思考是互斥的分项，缓存输入另列。存储失败或部分单价缺失要标注，不能拿本地估算当已结算账单。
 - Colab 由 `dsh-google-one/colab` 导出，默认关闭。涉及执行、文件或运行时生命周期的工具先请求一次性审批，并绑定组件所配置的命名会话。Notebook 使用临时副本，下载文件作为附件返回。发现会话与余额查询可在尚未选定会话时进行。[配置与工具边界](docs/colab.md)
 - AI Studio 与 Vertex AI 可并存。按已应用的设置注册路由。更改凭据来源、项目、区域或网络后，旧检查、目录和用量结果不能写回当前范围。AI Studio 用量按需展开；已启用的 Vertex 入页只读本地价格缓存和用量，云端配额与新价分别仅由对应按钮触发。草稿保存范围只列实际写入字段与作用域，不回显凭据、路径或代理地址。
-- 真实环境验收包括 Antigravity 登录后执行与桌面审批、新版 Vertex 四种来源在已授权项目上的端到端使用，以及 Colab 真实会话资源、文件传输和执行。历史上游验证、模拟测试与本地预览分开记录。[验证记录](docs/development.md)
+- 真实环境验收包括 Vertex 四种来源在已授权项目上的端到端使用，以及 Colab 真实会话资源、文件传输和执行。历史上游验证、模拟测试与本地预览分开记录。[验证记录](docs/development.md)

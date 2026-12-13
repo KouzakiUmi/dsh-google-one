@@ -2,9 +2,9 @@
 
 [返回主页](../README.md) · [配置](configuration.md) · [更新记录](changelog.md) · [开发与验证](development.md)
 
-本文对应当前工作树。类型与测试的开发基准是 DSH Core `0.2.3-alpha.3`、Cordis `4.2.0-alpha.2`（DSH NEXT 2.0.25-next 内置）；运行期 peer 接受 `0.2.2-rc.1 / rc.2`、`0.2.2-rc.5` 起的 `0.2.2` 发布线与 `0.2.3-alpha.3` 起的 `0.2.3` 预发布线（`rc.3 / rc.4`、`0.2.3-alpha.2` 及更早、下一补丁预发布除外）。
+本文对应当前工作树。类型与测试的开发基准是 DSH Core `0.2.3-alpha.3`、Cordis `4.2.0-alpha.2`（DSH NEXT 2.0.25-next 内置）。支持 `engines.dsh` 的宿主仅按该字段判定插件版本兼容性，npm 安装另有 peer 条件。[兼容性与验证范围](../README.md#兼容性与验证范围)
 
-本包提供 AI Studio、Vertex AI 两个模型 provider，另含按需启用的 Colab 工具与 Antigravity 子代理。0.1.0 移除的 ACP 模型路由、订阅凭据导入、OAuth 反代和私有额度查询仍属于历史版本。新版 ACP 只负责向原版 Google Agent 委派完整任务。[子代理使用说明](antigravity.md)
+本包提供 AI Studio、Vertex AI 两个模型 provider，另含按需启用的 [Colab 工具](colab.md)。0.1.0 移除的 ACP 模型路由、订阅凭据导入、OAuth 反代和私有额度查询仍属于历史版本。
 
 ## 安装与更新
 
@@ -12,7 +12,7 @@
 
 ### npm 包
 
-0.3.3 新增 Vertex AI 限流延迟重试：429 尊重上游退避建议，其他 403 按账号级限流递增等待；权限门禁直接报错，流开始输出后不重试。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.3.3` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.3.3)
+0.4.0 移除 Antigravity ACP 子代理（组件、委派与额度工具、设置页签、CLI 安装链与 `./antigravity` 导出），只保留 AI Studio、Vertex AI 与 Colab；0.3.x 的升级注意见[配置说明](configuration.md#从-03x-升级到-040)。公共 CLI 可使用 `dsh plugin --profile web add dsh-google-one@0.4.0` 安装此版本。[npm 版本记录](https://www.npmjs.com/package/dsh-google-one/v/0.4.0)
 
 更新时请通过目标插件管理器或目标 CLI 只更新本包，可用 `plugin --help` 查看对应入口。
 
@@ -21,10 +21,10 @@
 从本版源码执行 `npm ci --ignore-scripts`、`npm run check` 和 `npm pack`。安装刚生成的 tarball，或在插件管理器中选择已取得的同版文件。[构建与清单验证](development.md#构建与本地打包)
 
 ```console
-dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
+dsh plugin --profile web add ./dsh-google-one-0.4.0.tgz
 ```
 
-示例使用公共 CLI 的 `web` Profile，文件名以实际打包结果为准。仓库的发布工作流将发布包上传到 npm。
+示例使用公共 CLI 的 `web` Profile；运行前把示例 tarball 路径换成实际文件名。仓库的发布工作流将发布包上传到 npm。
 
 ### Desktop 与启用
 
@@ -34,6 +34,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
 - 不在受管 Profile 中裸跑 npm / pnpm，不手工编辑其 manifest、锁文件或 bundle 清单。
 - 安装后核对包版本、bundle 启用、provider 注册和设置页，再测试连接、生成与工具调用；目录存在或 CLI 返回成功不足以证明运行生效。
 - 从 0.1.x 升级：旧版写入的 `acpEnabled` / `proxyMode` / `orchestrator` / `features` / `cliQuotaEnabled` 等键不再被读取，留在配置里也不会报错；模型设置沿用 `modelOverrides`（AI Studio 键带 `aistudio-` 前缀、Vertex AI 带 `vertex-ai-` 前缀）。
+- 从 0.3.x 升级到 0.4.0：包自带的 `google-one-antigravity` 行随升级消失，普通覆盖会被跳过，无需处理。只有在 Profile 中通过 `insert` 另行添加且仍启用该行时，才需在升级前到「插件」页停用该组件，或备份 Profile 的 `cordis.patch.yml` 后移除对应的插入项。不要卸载整个 Google One 包。若自定义了 OAR 的 `antigravity` 别名，也请清理该映射。[升级步骤](configuration.md#从-03x-升级到-040)
 
 官方参考：[插件发布与安装](https://deepseek-harness.github.io/deepseek-harness/en/develop/basic/publish#install-into-a-profile)、[Desktop CLI 与安装所有权](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md)。公开主线文档不是每个旧版安装入口的兼容证明。
 
@@ -46,7 +47,6 @@ dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
 - **AI Studio** 使用宿主凭据库中的 Gemini API key。已有凭据显示宿主提供的掩码；「保存密钥（立即生效）」直接写入凭据库，不需要再应用草稿，也不能用撤销草稿来还原密钥。成功读取目录后，选好模型并应用更改，即可在启用的路由中选用。展开「查看 AI Studio 用量」可看本 Host 的用量和限流。[AI Studio 项目级限制](https://aistudio.google.com/rate-limit)
 - **Vertex AI** 使用所选 Google Cloud 身份、项目和区域。保存配置后，可检查凭据并从 Model Garden 拉取发布商模型。新发现的候选会与已有模型合并到草稿，勾选并保存后可在 `vertex-ai` 路由选用。目录按位置过滤，生成还需项目已启用服务、有相应 IAM 权限并满足该模型的计费条件。[Vertex AI 鉴权](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/start/gcp-auth) · [Model Garden 发布商目录](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1beta1/publishers.models/list) · [生成位置](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/locations)
 - **Colab** 在插件页独立启用。先列出命名会话并查询余额，再把会话名填入组件配置。代码、Notebook、文件传输与运行时管理都使用该名称，对应的操作各自请求批准。[Colab 工具与示例](colab.md)
-- **Antigravity** 在「设置 → Google One → Antigravity ACP」中配置。独占本地 DSH 环境的用户可确认单用户使用、启用组件并保存。使用与 DSH 相同的系统用户在终端打开官方 `agy` 自行登录，再由父 Agent 用 `subagent_antigravity` 委派工作。已有 OAR 的部署可配置 `antigravity` 别名，指向同一子代理提供方。[启用、登录与 OAR 配置](antigravity.md)
 
 ### 凭据与连接状态
 
@@ -81,32 +81,32 @@ dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
 
 ## 模型目录与请求项
 
-设置页的模型列表把启用项放在前面。「旧版」表示默认隐藏的历史聊天型号，仍可手动启用；有独立即将下线日期的型号显示「即将下线」。AI Studio 与 Vertex AI 默认只开启 Gemini 4 文本对话模型。两条路由可共享相同的原始 Google 模型 ID，靠 provider 区分；旧的带前缀 ID 仍可续用原会话，配置键也无需迁移。专用的图像生成、语音、视频、音乐和向量嵌入模型不会出现在聊天选择器。
+设置页的模型列表把启用项放在前面。「旧版」表示默认隐藏的历史聊天型号，仍可手动启用。AI Studio 与 Vertex AI 默认只开启 Gemini 4 文本对话模型。两条路由可共享相同的原始 Google 模型 ID，靠 provider 区分；旧的带前缀 ID 仍可续用原会话，配置键也无需迁移。专用的图像生成、语音、视频、音乐和向量嵌入模型不会出现在聊天选择器。
 
 - AI Studio 目录实时发现（`GET /v1beta/models`，过滤 `supportedGenerationMethods` 含 `generateContent` 的文本模型并排除非聊天模态），容量取 `inputTokenLimit` / `outputTokenLimit`，不做 curated allowlist；目录键带 `aistudio-` 前缀。
 - Vertex AI 目录来自 Model Garden 发布商目录（按所选位置裁剪候选），目录键带 `vertex-ai-` 前缀；已有模型配置不会被拉取操作删除。
-- AI Studio 目录在 Host 内存缓存 5 分钟（按凭据隔离），设置页「刷新」可强制重取；凭据或引用名变化时旧缓存失效。Vertex AI 目录每次「拉取模型」实时读取发布商目录。缓存只含模型信息，不含凭据。
-- 设置页的模型列表支持搜索、启停与已自定义筛选、分页和「恢复推荐」；行内显示上游默认摘要与自定义标签，「参数」展开显示名、上游模型 ID 映射和分段档位。停用不删除目录条目；映射或默认档位变化会使已有会话在下一轮按新路由请求。映射目标原样写入请求，未登记 ID 不会被静默改写。
-- 映射优先于家族 + 档位路由；没有映射时才按「显式选择 → 该模型默认档位 → 官方默认档位」决定最终模型。默认档位未被上游声明时退回官方默认，不指向不存在的选项。
-- 官方公告即将下线的家族（见 `src/adapter/model-retirement.ts`）在未显式配置时默认不列入选择器，下线日之前设置页保留条目与「即将下线」徽章，手动启用后恢复显示；下线日已过的家族移出设置页模型列表，其 `modelOverrides` 残留键随保存移除。目录里没有任何档位变体的家族 id **不声明**思考强度菜单（省略 `reasoning` 字段）：宿主把 `efforts: []` 判为非法元数据（`INVALID_MODEL_REASONING`）并使该模型不可用，空数组不等于「没有档位」。
-- 上下文容量不填猜测值：已知型号按 [`gemini-control-policy.ts`](../src/adapter/gemini-control-policy.ts) 的能力表声明（Gemini 4 系为 1,048,576），未知型号省略容量。宿主压缩引擎对无容量路由在模型切换 / 溢出恢复时直接报错，因此已知型号必须给出容量；未知型号不猜测。
+- AI Studio 目录在 Host 内存缓存 5 分钟（按凭据隔离），点击「读取目录」可强制重取；凭据或引用名变化时旧缓存失效。Vertex AI 每次「拉取模型」都实时读取发布商目录。缓存只含模型信息，不含凭据。
+- 设置页的模型列表支持搜索、启停与已自定义筛选、分页和「恢复推荐」；行内显示上游默认摘要与自定义标签，「参数」展开显示名、上游模型 ID 映射和分段档位。停用只隐藏模型，不删除目录条目。
+- `target` 决定上游型号，未填则用原模型。思考档位不会切换型号：优先使用单次请求的 `reasoningEffort`，其次是该型号支持的已保存默认档位，再次是能力表默认值；都没有时不发送思考字段。无可选档位的型号不声明 `reasoning` 菜单。`effort` 和 `supportsImage` 仅为兼容旧配置保留，两条路由构造请求时都不读取它们。
+- 退役清理按[退役表](../src/adapter/model-retirement.ts)匹配旧配置键。去掉旧 `antigravity-` 前缀和档位后缀后，家族 ID 与表项完全一致且已过下线日的键会移出草稿，随保存清理。`aistudio-` / `vertex-ai-` 键不受退役清理影响。
+- 上下文容量优先采用 AI Studio 目录实测值，否则查两条路由共用的[能力表](../src/adapter/gemini-control-policy.ts)。没有可用值时可用 `contextWindow` 显式指定；插件不猜测未知容量。
 - 插件设置页里的思考档位跟随 DSH 语言。当前 DSH 原生会话模型菜单直接显示目录中的档位字符串；语言切换不改变档位 ID 或路由。
 
 | 请求项 | 行为 |
 |---|---|
-| `reasoningEffort` | 标准 Gemini 思考档位路由键，不是采样参数；按型号能力收敛：Gemini 4 Hydrogen / Neon 在 Vertex 为 `low/medium/high`，AI Studio 另有 `xhigh`；Argon 为 `low/medium/high`；3.x 两条路由共用 `low/medium/high` 或 `minimal/low/medium/high`；2.5 线为 `minimal/medium/high`，映射为 `thinkingBudget`（Pro 128 / 8192 / 32768，Flash 与 Flash-Lite 512 / 8192 / 24576），3.x 及以后发送 `thinkingLevel`。不支持的档位报 `UNSUPPORTED_REASONING_EFFORT`。 |
-| `maxTokens` | 映射为 `generationConfig.maxOutputTokens`，越界收敛到 1–1,000,000。 |
-| `temperature` | 映射为 `generationConfig.temperature`（0–2）；能力表标注不支持自定义温度的型号不发送该字段。 |
-| `stop` | 映射为 `generationConfig.stopSequences`，最多 5 条、每条截断到 256 字符。 |
+| `reasoningEffort` | 两条路由共用档位表。Gemini 4 Hydrogen / Neon 支持 `low/medium/high/xhigh`，Argon / Carbon 支持 `low/medium/high`；3.x 按具体型号提供档位。3.x 和 4 使用 `thinkingLevel`。2.5 的 `minimal/medium/high` 映射为 `thinkingBudget`（Pro 128 / 8192 / 32768，Flash 与 Flash-Lite 512 / 8192 / 24576）。显式指定不支持的档位报 `UNSUPPORTED_REASONING_EFFORT`。 |
+| `maxTokens` | 映射为 `generationConfig.maxOutputTokens`。应用已保存的默认值时，按型号输出上限（未知时为 1,000,000）与上下文窗口减 1（已知时）取较小值封顶。单次请求显式传值必须是范围内的正整数，越界报 `INVALID_ARGS`，不自动下调。 |
+| `temperature` | 映射为 `generationConfig.temperature`，能力表列出的 3.x 和 4 型号均允许自定义。支持时须为 0–2 的有限数值，否则报 `INVALID_ARGS`；不支持的型号不发送该字段。 |
+| `stop` | 映射为 `generationConfig.stopSequences`。最多 5 条，每条须含非空白字符且长度不超过 256。显式请求违反限制时报 `INVALID_ARGS`，不截断。 |
 
 ## 出网代理
 
 `proxyUrl` 支持 `http` / `https` / `socks5` / `socks5h`，缺 scheme 按 HTTP，不支持 SOCKS4。留空继承宿主代理，宿主未配置才直连；清空此项不等于强制关闭宿主代理。AI Studio 与 Vertex AI 两条 HTTP 路由共用同一份设置。
 
-- 显式代理先验证，再进行目录读取或生成；非法地址不回显输入材料。**保存的地址非法不会让插件装载失败**：装载期只记一条告警并继续加载，设置卡片因此仍可打开、修正并保存，不必去手改宿主配置文件。真正用到代理的操作各自失败：AI Studio 报 `AGY_INVALID_PROXY`，Vertex AI 折叠成对应的可读错误。修正保存后下一次操作即读取新值。
+- 代理地址在发起请求时解析。非法地址不会阻止插件装载，仍可打开设置页修正。需要代理的操作会失败：AI Studio 报 `AGY_INVALID_PROXY`，Vertex AI 显示对应的可读错误。
 - `proxyBypass` 与 `localhost` / `127.0.0.1` / `::1` 合并，loopback 始终排除。
-- 两条路由使用代理感知的 fetch（`undici` 的全局 dispatcher 与显式设置合并）；显式代理不可用就报错，不静默退回直连。
-- 改动后按部署方式重载 Host / 重启 Desktop，确保新进程读到配置；不把页面刷新当作代理已更新。
+- 两条路由都按请求选择代理；显式代理不可用就报错，不静默退回直连。
+- 设置页的代理更改保存后从下一次请求生效，无需重载。只有宿主进程需要重新继承环境变量时才需重启。
 
 ## 设置页实现边界
 
@@ -114,7 +114,7 @@ dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
 
 客户端先挂载贡献型 remote。`remote.settings` / `remote.llm` 是宿主已有服务，必须声明依赖；本包的 `remote.agyAistudio` / `remote.agyVertex` 需等挂载后出现，不能预先作为硬依赖阻止自身挂载。
 
-设置草稿与远端快照分离，只提交已修改字段，支持清空。模型列表整份 `modelOverrides` 作为一个字段参与脏值与冲突判断，规范化后比较，避免键序或写回默认值被误判为未保存修改。外部更新产生冲突时提示并可恢复远端值；保存失败保留草稿。加载、只读与保存期间禁用相应编辑，不提供账户切换或目录条目删除。官方下线日已过的家族是例外：其 `modelOverrides` 键在载入时移出草稿并显示为未保存项，保存后删除。已配置但不在当前目录的 ID 只补当前路由的键（`aistudio-` / `vertex-ai-` 前缀），另一路由的键留在配置里。
+设置草稿与远端快照分离，只提交已修改字段，支持清空。模型列表整份 `modelOverrides` 作为一个字段参与脏值与冲突判断，规范化后比较，避免键序或写回默认值被误判为未保存修改。外部更新产生冲突时提示并可恢复远端值；保存失败保留草稿。加载、只读与保存期间禁用相应编辑。AI Studio 可清除目录中已不存在的模型设置，Vertex AI 可从本地列表移出模型；两者都不删除上游目录条目。载入时匹配到的退役残留键会显示为未保存的清理项，保存前可放弃。
 
 ## 已知限制与绕过
 
@@ -125,11 +125,11 @@ dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
 | AI Studio `INVALID_REPLAY_STATE` | 当前工具历史缺少 Google 思考签名，重试原请求无法补回。 | 重新发起一轮或新会话；插件不伪造入站签名。 |
 | 有 token，但查不到实扣金额 | 模型回执返回的是用量，不是金额。 | Vertex 面板仅展示有证据的目录价小计；实际扣款以 Google Cloud 账单为准。 |
 | 模型可用性随 key / 项目而异 | 目录会列出对当前 key 或项目不可生成的模型（如 `gemini-2.5-flash` 对新用户停用，生成返回 404 并推荐可用型号）。 | 选择这类模型时 adapter 报可读的 404 上游原话；插件不做逐模型探测过滤，改选目录中可用的模型即可。 |
-| 思考档位按型号不同 | AI Studio 与 Vertex 的可用档位不同（`xhigh` 只在 AI Studio 的 Hydrogen / Neon 上）；2.5 线走整数 `thinkingBudget`，3.x 及以后走 `thinkingLevel` 枚举。 | 档位选项随实际映射型号收敛；不支持的档位报 `UNSUPPORTED_REASONING_EFFORT`，不静默降级。 |
+| 思考档位按型号不同 | AI Studio 与 Vertex AI 的 Gemini 4 Hydrogen / Neon 都提供 `xhigh`，其他型号以能力表为准。 | 按实际映射型号选择档位；显式传入不支持的值会报 `UNSUPPORTED_REASONING_EFFORT`。 |
 | 图片输入未接入 | 两条路由首期只声明文本输入。 | 图片块请求报 `UNSUPPORTED_MODALITY`；先把图片内容转成文本再发送。 |
-| 温度并非总可用 | 能力表对 Gemini 4 系与部分 3.x 型号标注不支持自定义温度。 | 这些型号不发送 `temperature`，在 DSH 侧改采样参数不会生效。 |
+| 温度并非总可用 | 能力表列出的 3.x 和 4 型号都支持自定义温度，表外型号不一定支持。 | 按实际映射型号查看「参数」；不支持的型号不发送 `temperature`。 |
 | Vertex 区域可用性 | `global` / `us` / `eu` 与单区域提供的型号不同，目录按所选位置裁剪。 | 选不到需要的型号时改 `vertexLocation` 后重新拉取；已有模型配置不受拉取影响。 |
-| 上下文容量未知 | 未在能力表登记的型号不声明容量。 | 宿主压缩引擎对无容量路由会报错；优先选择已登记型号，或用 `modelOverrides.contextWindow` 显式给出。 |
+| 上下文容量未知 | 目录和能力表均未提供容量，且没有手动设置上下文窗口。 | 宿主压缩引擎对无容量路由会报错；优先选择已知容量的型号，或在该模型的 `modelOverrides` 条目中设置 `contextWindow`。 |
 
 ## 排障
 
@@ -142,10 +142,9 @@ dsh plugin --profile web add ./dsh-google-one-0.3.3.tgz
 | `INVALID_MODEL` | 模型未配置、映射目标无效或上游 404 | 在设置页重新拉取目录并选择可用型号；核对 `modelOverrides.target` 是否指向存在的 ID。 |
 | `UNSUPPORTED_MODALITY` | 请求里带了图片块 | 两条路由首期只支持文本；先把图片转成文本。 |
 | `UNSUPPORTED_REASONING_EFFORT` | 所选档位不被该型号支持 | 改用该型号开放的档位；档位列表随映射型号变化。 |
-| `AGY_INVALID_PROXY` / 代理相关失败（连接 Google 失败、目录读取超时） | 代理格式、出口或宿主环境继承问题 | 非法地址不阻断插件装载：直接在设置卡片修正 `proxyUrl` 后重载 Host。核对目标 Host 实际继承的环境。 |
+| `AGY_INVALID_PROXY` / 代理相关失败（连接 Google 失败、目录读取超时） | 代理格式、出口或宿主环境继承问题 | 在设置页修正 `proxyUrl` 并保存，下一次请求生效，无需重载。仅在 Host 需要重新继承环境变量时重启。 |
 | `REQUEST_LIMIT` | 目录或生成响应超过传输预算 | 减少一次性拉取的模型数量；生成侧缩短输出。目录读取超限不会因为缩短聊天输出而改变。 |
 | `PROTOCOL_DRIFT` | 上游响应形态与协议预期不符（如文本模型返回媒体输出） | 记录上游 finishReason 与安全原因；改选文本对话型号。 |
 | 本地用量不完整 | 上游缺回执、切换身份／项目范围、旧版没有保存记录，或本地账本不可写 | 先核对当前范围和存储提示。缺失不是 0；恢复写入不能反推没有保存的历史。 |
-| Antigravity 订阅额度读取失败 | 官方 CLI 版本过旧、尚未登录，或未获得本次查询批准 | 在 DSH 所用系统用户下运行 `agy --version`。额度命令需要 1.5.22+。按提示在终端完成升级或登录，再明确请求刷新并批准 `antigravity_usage`。[子代理使用说明](antigravity.md) |
 
 异常失败会回收本次连接并保留可读错误；provider 不声明可安全重试错误码，避免宿主整步重放导致重复生成或工具调用。定位后由用户决定是否重试，不将错误掩盖为成功。

@@ -1,7 +1,7 @@
 /**
  * AI Studio 设置总线：宿主行创建并 provide，AI Studio 行消费。
  *
- * 与代理模式总线不同，AI Studio 是独立 provider（不参与 ACP / 代理互斥仲裁），
+ * AI Studio 是独立 provider（与 Vertex AI 并存，互不仲裁），
  * 总线只承载本路由的即时设置：开关、凭据引用名、模型设置与出网代理。
  * 开关或引用名变化都通知订阅者（前者决定注册，后者决定换 key 后刷新目录）。
  */

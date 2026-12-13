@@ -3,7 +3,7 @@
  *
  * 职责边界：
  * - 只注册 `aistudio` 路由，并 provide 模型目录服务 `antigravityAistudioCatalog`（宿主 Cordis service）；
- * - 独立 provider，与 ACP / 代理两条互斥链路并存，不参与模式仲裁、不碰官方进程；
+ * - 独立 provider，与 Vertex AI 路由并存，互不仲裁；
  * - 设置总线 `antigravityAistudioSettings` 由宿主行 provide（开关、凭据引用名、
  *   模型设置、出网代理）。本行用 `ctx.inject` 弱等待：宿主行缺席时安静不注册。
  * - 凭据经宿主 `credentials` 接缝按操作解析（引用名 → 值）；credentials 服务缺席
@@ -56,8 +56,8 @@ function mountAistudioRouter(ctx: Context, bus: AistudioSettingsBus, readCredent
   // Cordis may wrap one credential service in a fresh caller proxy for each read.
   // Track actual binding and reference changes independently of wrapper identity.
   let credentialRevision = 0
-  // AI Studio 出网与官方进程同一套代理设置；标准 Google REST，不需要 agy 线身份
-  // 伪装或固定头序，普通代理感知 fetch 即可（不经 wire-identity 端点白名单）。
+  // AI Studio 出网与 Vertex 共用同一套代理设置；标准 Google REST，
+  // 普通代理感知 fetch 即可，无需固定头序或端点白名单。
   const fetch = createLiveProxiedFetch(() => {
     try {
       return resolveHttpsProxy(bus.proxySettings())

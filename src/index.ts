@@ -1,5 +1,5 @@
 /**
- * Cordis 插件入口（Host 行）：装配三条独立 provider 路由的设置总线与生命周期。
+ * Cordis 插件入口（Host 行）：装配两条 Gemini API provider 路由的设置总线与生命周期。
  *
  * 生成路由本身由各自的组件行注册（见 cordis.patch.yml）：
  * - `google-one-aistudio`：Gemini API key 直连 generativelanguage；
@@ -13,7 +13,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { InvocationDescriptor, TypertDisposer } from '@deepseek-ai/dsh-typert-protocol'
 import { AGY_AISTUDIO_INVOCATIONS } from './aistudio/remote.js'
 import { AGY_VERTEX_INVOCATIONS } from './vertex/remote.js'
-import { ANTIGRAVITY_SETTINGS_INVOCATIONS, AntigravitySettingsRemote } from './antigravity/settings-remote.js'
 import { createAistudioSettingsBus } from './aistudio/settings-bus.js'
 import { resolveVertexScope } from './vertex/environment.js'
 import type { VertexSettingsBus } from './vertex/settings-bus.js'
@@ -36,7 +35,6 @@ export const inject = ['llm']
 
 export function apply(ctx: Context, input: AntigravityPluginConfig): void {
   const config = liveHostConfig(input)
-  ctx.plugin(AntigravitySettingsRemote)
   ctx.inject(['typert'], scope => {
     scope.effect(() => {
       const registrar = scope.get('typert') as { register(contribution: {
@@ -47,7 +45,7 @@ export function apply(ctx: Context, input: AntigravityPluginConfig): void {
       return registrar.register({
         package: 'dsh-google-one', face: 'host', schemas: [],
         model: { services: [], events: [], objects: [] },
-        invocations: [...AGY_AISTUDIO_INVOCATIONS, ...AGY_VERTEX_INVOCATIONS, ...ANTIGRAVITY_SETTINGS_INVOCATIONS],
+        invocations: [...AGY_AISTUDIO_INVOCATIONS, ...AGY_VERTEX_INVOCATIONS],
       })
     })
   })

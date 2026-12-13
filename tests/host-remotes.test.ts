@@ -17,7 +17,6 @@ it('registers all settings descriptors together on the production host entry', a
     expect(contribution.face).toBe('host')
     expect(contribution.invocations.map(x => `${x.namespace}/${x.method}`).sort()).toEqual([
       'agyAistudio/keyStatus', 'agyAistudio/models', 'agyAistudio/setKey', 'agyAistudio/usage',
-      'agyAntigravity/read', 'agyAntigravity/save', 'agyAntigravity/setEnabled',
       'agyVertex/authStatus', 'agyVertex/models', 'agyVertex/pricing', 'agyVertex/quotas', 'agyVertex/usage',
     ])
     await host.dispose()

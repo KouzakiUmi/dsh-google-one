@@ -77,7 +77,8 @@ function installPreviewHost() {
     const vertex = {
       authStatus: async ({ verify }) => ({ mode: settings.vertexAuthMode, source: 'adc-file', project: settings.vertexProject, location: settings.vertexLocation,
         state: fault && verify ? 'error' : verify ? 'verified' : 'selected', ...(fault && verify ? { message: errorMessage } : {}) }),
-      models: async () => fault ? { status: 'error', message: errorMessage } : { status: 'ok', ids },
+      models: async () => !settings.vertexEnabled ? { status: 'error', message: 'NO_ADAPTER: Vertex AI 未启用。' }
+        : fault ? { status: 'error', message: errorMessage } : { status: 'ok', ids },
       usage: async () => {
         if (!configured && !settings.vertexEnabled) return { status: 'unconfigured' }
         const today = { ...counts, reportedRequests: partial ? 2 : counts.requests, cacheReadTokens: partial ? 42 : 0, totalTokens: counts.totalTokens + (partial ? 42 : 0) }
@@ -93,36 +94,11 @@ function installPreviewHost() {
         return price ?? { status: 'error', message: '价格目录未加载。' }
       },
     }
-    const acpWritable = !['readonly', 'guest', 'missing'].includes(scenario)
-    let acpEnabled = configured
-    let acpConfig = { singleUser: configured, standaloneTool: scenario !== 'oar',
-      executable: configured ? '/opt/antigravity/agy' : '' }
-    let acpRevision = 1
-    const revisionTag = () => acpRevision.toString(16).padStart(64, '0')
-    function acpSnapshot(status = acpWritable ? 'ok' : 'readonly') {
-      if (scenario === 'missing') return { status: 'missing', writable: false }
-      if (scenario === 'guest') return { status: 'readonly', writable: false }
-      return { status, writable: acpWritable, enabled: acpEnabled, revision: revisionTag(), config: { ...acpConfig } }
-    }
-    function editAcp(revision, apply) {
-      if (!acpWritable) return acpSnapshot('readonly')
-      if (revision !== revisionTag()) return acpSnapshot('conflict')
-      apply()
-      acpRevision++
-      return acpSnapshot()
-    }
-    const acp = {
-      read: async () => acpSnapshot(),
-      save: async ({ revision, config }) => editAcp(revision, () => { acpConfig = { ...config } }),
-      setEnabled: async ({ revision, enabled }) => enabled && !acpConfig.singleUser ? acpSnapshot('invalid')
-        : editAcp(revision, () => { acpEnabled = enabled }),
-    }
     const locale = { getSnapshot: () => ({ active: language }), subscribe: () => noop }
-    const ctx = { locale, remote, effect: fn => fn(), get: name => ({ 'remote.agyAistudio': ai, 'remote.agyVertex': vertex,
-      'remote.agyAntigravity': scenario === 'unavailable' ? undefined : acp })[name],
+    const ctx = { locale, remote, effect: fn => fn(), get: name => ({ 'remote.agyAistudio': ai, 'remote.agyVertex': vertex })[name],
       slots: { inject: (_name, mount) => mount(), register: (slot, Card) => {
         const requestedTab = query.get('tab') || container.dataset.tab
-        const tab = ['aistudio', 'vertex', 'antigravity'].includes(requestedTab) ? requestedTab : 'aistudio'
+        const tab = ['aistudio', 'vertex'].includes(requestedTab) ? requestedTab : 'aistudio'
         const observer = new MutationObserver(() => {
           const button = container.querySelector('[role="tab"][id$="-' + tab + '"]')
           if (button) {

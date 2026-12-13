@@ -1,15 +1,12 @@
 {
   "name": "dsh-google-one",
-  "version": "0.3.3",
-  "description": "AI Studio, Vertex AI, Google Colab tools, and Antigravity CLI subagent delegation for DeepSeek Harness.",
+  "version": "0.4.0",
+  "description": "AI Studio, Vertex AI, and Google Colab tools for DeepSeek Harness.",
   "displayName": "Google One",
   "keywords": [
     "dsh",
     "dsh-plugin",
     "dsh-bundle",
-    "antigravity",
-    "acp",
-    "agent-client-protocol",
     "gemini",
     "vertex-ai",
     "google-colab",
@@ -32,12 +29,10 @@
     "./aistudio": "./dist/aistudio/index.js",
     "./vertex": "./dist/vertex/index.js",
     "./colab": "./dist/colab/index.js",
-    "./antigravity": "./dist/antigravity/index.js",
     "./locale/*.json": "./locale/*.json",
     "./aistudio/locale/*.json": "./locale/aistudio/*.json",
     "./vertex/locale/*.json": "./locale/vertex/*.json",
-    "./colab/locale/*.json": "./locale/colab/*.json",
-    "./antigravity/locale/*.json": "./locale/antigravity/*.json"
+    "./colab/locale/*.json": "./locale/colab/*.json"
   },
   "engines": {
     "node": ">=22.19",
@@ -67,7 +62,6 @@
     "locale/aistudio/*.json",
     "locale/vertex/*.json",
     "locale/colab/*.json",
-    "locale/antigravity/*.json",
     "LICENSE"
   ],
   "scripts": {
@@ -81,18 +75,8 @@
     "@deepseek-ai/dsh-attachment": ">=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0",
     "@deepseek-ai/dsh-credentials": ">=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0",
     "@deepseek-ai/dsh-llm": ">=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0",
-    "@deepseek-ai/dsh-subagent": ">=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0",
     "@deepseek-ai/dsh-subprocess": ">=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0",
-    "@deepseek-ai/dsh-tool-subagent": ">=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0",
     "@deepseek-ai/dsh-typert-protocol": ">=0.2.2-rc.1 <0.2.2-rc.3 || >=0.2.2-rc.5 <0.2.3-0 || >=0.2.3-alpha.3 <0.2.4-0"
-  },
-  "peerDependenciesMeta": {
-    "@deepseek-ai/dsh-subagent": {
-      "optional": true
-    },
-    "@deepseek-ai/dsh-tool-subagent": {
-      "optional": true
-    }
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.20.0-alpha.2",
@@ -105,16 +89,13 @@
     "@deepseek-ai/dsh-brand": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-credentials": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-subagent": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-subprocess": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-tool-subagent": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-typert-protocol": "0.2.3-alpha.3",
     "@deepseek-ai/dsh-user-approval": "0.2.3-alpha.3",
     "@deepseek-ai/schemastery": "~3.20.0-alpha.2",
     "@types/node": "^22.19.0",
     "@types/react-test-renderer": "18.3.1",
-    "@types/yauzl": "^2.10.3",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-test-renderer": "18.3.1",

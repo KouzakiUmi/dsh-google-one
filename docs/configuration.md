@@ -2,7 +2,7 @@
 
 [返回主页](../README.md) · [使用与排障](reference.md) · [开发与验证](development.md)
 
-主设置以 [`src/settings.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/main/src/settings.ts) 的 Config 为准。[下方配置清单](#配置清单)的字段位于 `google-one` 插件配置根级，全部是即时（volatile）字段：保存即生效，不需要重载宿主。`proxyBypass` 不提供界面控制项。[Colab](#colab-工具组件)和 [Antigravity](#antigravity-子代理) 各自从组件行读取普通配置。
+主设置以 [`src/settings.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/main/src/settings.ts) 的 Config 为准。[下方配置清单](#配置清单)的字段位于 `google-one` 插件配置根级，全部是即时（volatile）字段。代理设置保存后从下一次请求生效，无需重载；仅当宿主进程需要重新继承环境变量时才需重启。`proxyBypass` 不提供界面控制项。[Colab](#colab-工具组件)从自己的组件行读取普通配置。
 
 0.1.0 起旧 ACP 模型路由与 OAuth 代理模式已移除，随之删除的配置字段有 `acpEnabled` / `proxyMode` / `autoWarmup` / `binaryPath` / `autoDownload` / `acpVersion` / `extraArgs` / `agyCliPath` / 各段超时与字节预算 / `maxConcurrentSessions` / `queueTimeoutMs` / `reuseSessions` / `resumeSessions` / `keepProcessAfterCancel` / `cancelGraceMs` / `idleRecycleMs` / `orchestrator` / `features` / `cliQuotaEnabled`。这些键留在旧配置里会被忽略，不再出现在设置页。
 
@@ -16,13 +16,24 @@ node <目标Profile>/node_modules/dsh-google-one/scripts/migrate-profile.mjs "<�
 
 默认只预览。核对目标后，关闭 DSH 再加 `--write` 执行；工具会保留一份旁路备份，再重新打开 DSH 生效。若无旧覆盖项，不会改写文件。
 
+### 从 0.3.x 升级到 0.4.0
+
+默认安装无需处理。升级后，包自带的 `google-one-antigravity` 组件行随之消失。Profile 中仅针对该行的普通覆盖（没有 `insert`）会因找不到目标而被跳过，可能出现 `entry not found` 告警。
+
+如果你在 Profile 中用 `insert` 另行添加了该组件，已停用的行（`disabled: true`）不会加载。仍启用的行会因 `./antigravity` 导出已移除而导入失败。升级前任选一种处理方式：
+
+- 在 DSH「插件」页停用 `google-one-antigravity`。Web 插件页没有逐行删除按钮，不要卸载整个 Google One 包。
+- 关闭 DSH，备份目标 Profile 的 `cordis.patch.yml`，再从 `insert` 列表中只删除该组件项。若它是唯一一项，删除对应的整个 `insert` 块；保留其他组件。
+
+如果曾在 OAR 中自定义 `antigravity` 别名，请一并清理指向 `google-one-antigravity` 的映射。
+
 ## 配置清单
 
 设置页的区域可选择继承宿主、global、us、eu，其他区域选择「自定义区域」后输入；仍保存原有 `vertexLocation` 字符串。AI Studio 凭据引用名、手动模型 ID 和模型映射默认折叠，已有值保持不变。服务账号文件模式会展开路径配置，路径仍属于 DSH 宿主而非浏览器设备。
 
 | 字段 | 默认值 | 作用与限制 |
 |---|---|---|
-| `modelOverrides` | `{}` | 按模型 ID 设置：`enabled` 决定是否出现在选择器，不填则使用所在路由的默认规则；`effort` 是默认思考档位，`name` 覆盖显示名，`target` 指定上游模型 ID；`contextWindow` / `maxTokens` / `temperature` / `stop` / `reasoningEffort` 是标准 Gemini 请求的逐模型默认值。`reasoningEffort` 按映射型号发送：2.5 线映射为整数 `thinkingBudget`，3.x 及以后发送 `thinkingLevel`，未设置时不带思考字段。只作用于目录已有条目。AI Studio 与 Vertex AI 默认只开 Gemini 4 系，其余默认关可显式设为 `true`；已过官方下线日的 Antigravity 家族从设置列表移除，残留键随保存清理。 |
+| `modelOverrides` | `{}` | 按模型 ID 设置：`enabled` 决定是否出现在选择器，默认只开 Gemini 4 聊天型号；`name` 覆盖显示名，`target` 指定上游型号，未填则使用原模型。`contextWindow` / `maxTokens` / `temperature` / `stop` / `reasoningEffort` 提供逐模型默认值。思考档位按实际型号映射为 `thinkingBudget`（2.5）或 `thinkingLevel`（3.x 及以后）；未指定且无默认档位时不发送思考字段。`effort` / `supportsImage` 仅为兼容旧配置保留，AI Studio 与 Vertex AI 构造请求时不读取这两项。[参数规则](reference.md#模型目录与请求项) |
 | `proxyUrl` | 未设置 | 显式出网代理；留空继承 Host 代理环境，Host 也未配置才直连。AI Studio 与 Vertex AI 两条 HTTP 路由出网都使用它。支持 HTTP / HTTPS CONNECT 与 SOCKS5（`socks5h` 等价 `socks5`），不支持 SOCKS4。 |
 | `proxyBypass` | 未设置 | 兼容既有配置的逗号分隔排除列表，支持域名匹配，不支持 CIDR；始终合并 localhost、127.0.0.1、::1。设置页不提供此控制项。 |
 | `aistudioEnabled` | `false` | 保存即注册或注销 `aistudio` 模型路由。设置页显示的「已注册」来自宿主注册表。模型发现另行使用该 key 请求 `GET /v1beta/models`，过滤支持 `generateContent` 的聊天模型。 |
@@ -61,18 +72,6 @@ node <目标Profile>/node_modules/dsh-google-one/scripts/migrate-profile.mjs "<�
 
 一次性审批会说明运行时名称、操作及其影响。停用组件后若要释放 VM，请在官方 CLI 检查并主动停止。选取会话、运行工作区脚本、下载产物及释放 VM 的示例见 [Colab 工具使用说明](colab.md)。
 
-### Antigravity 子代理
-
-打开 **设置 → Google One → Antigravity ACP**，查看当前组件状态、确认独占使用、选择委派工具及官方 CLI 路径，然后保存 ACP 设置。这些值对应插件页的 `google-one-antigravity` 组件。AI Studio 和 Vertex AI 的设置可各自继续编辑。组件注册后，父 Agent 可调用 `antigravity_usage`，由用户逐次批准官方 `agy usage --json` 查询当前订阅额度。
-
-| 组件字段 | 默认值 | 用途 |
-|---|---|---|
-| `singleUser` | `false` | 确认子进程运行在本机，且 DSH 与官方 CLI 登录环境都由一人独占后设为 `true`。组件启用且此项为真才注册提供方。 |
-| `executable` | 空 | 填写现有原版 `agy` 的绝对路径。留空将按需查找，缺失时按官方清单下载安装。指定路径不存在时提示修正。 |
-| `standaloneTool` | `true` | 暴露独立工具 `subagent_antigravity`。设为 `false` 可只通过 OAR 委派任务，仍能手动查额度。 |
-
-已有 OAR 的部署可以在工具的 `config.providers` 中将 `antigravity` 映射到 `google-one-antigravity`。用户在终端自行运行官方 `agy` 完成登录；组件配置没有订阅 token、账户池或 OAuth 设置。[首次安装与登录](antigravity.md#首次使用) · [OAR 配置示例](antigravity.md#通过官方-oar-工具委派)
-
 ## 环境变量
 
 环境指 **运行插件的 Host 实际继承的变量**，不是任意终端当前的变量。只检查存在性和继承情况，不在反馈或日志里贴出敏感值。
@@ -85,8 +84,9 @@ node <目标Profile>/node_modules/dsh-google-one/scripts/migrate-profile.mjs "<�
 | `GOOGLE_CLOUD_LOCATION` / `VERTEXAI_LOCATION` | `vertexLocation` 留空时的区域来源，前者优先；都为空用 `global`。 |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 与小写形式 | `proxyUrl` 未设置时的 Host 代理来源；实际选择与注入见 [`proxy-env.ts`](https://github.com/KouzakiUmi/dsh-google-one/blob/main/src/runtime/proxy-env.ts)。 |
 | `NO_PROXY` 与小写形式 | Host 代理绕过来源；本机 loopback 始终加入。 |
-| `DSH_HOME` | 模型目录缓存所在宿主目录。 |
 | `DSH_PROFILE_DIR` | 已启动的 DSH Profile 目录，用于隔离插件自己的用量账本；不是凭据导入位置。 |
+
+AI Studio 模型目录仅在 Host 内存中缓存 5 分钟。Vertex AI 在点击「拉取模型」时读取发布商目录，保存的 `vertexModels` 是用户配置，不是磁盘目录缓存。
 
 ### 本地计量数据
 
@@ -123,16 +123,18 @@ Host 直接使用 `authorized_user` 或 `service_account` JSON 换取令牌时�
 
 插件设置跟随 DSH 的「语言」设置：选择中文时显示简体中文，其他语言使用英文。切换语言不修改插件配置，也不清空草稿。自定义 DSH Client 组合须包含 `@deepseek-ai/dsh-client-locale` 才会加载该界面。
 
-Google One 设置页里，AI Studio 和 Vertex AI 共用一份草稿，「共享网络设置」位于两页下方；Antigravity ACP 独立保存。AI Studio 直接显示读取到的目录，修改启用项或参数才需应用。Vertex AI 将新发现的候选合并到草稿，核对后点顶部「应用 … 项更改」。只点「拉取模型」不会提交设置。未应用的凭据、项目、区域或代理变更会暂停受影响的目录或检查操作，不以旧连接的数据冒充新连接。
+Google One 设置页里，AI Studio 和 Vertex AI 共用一份草稿，「共享网络设置」位于两页下方。AI Studio 直接显示读取到的目录，修改启用项或参数才需应用。Vertex AI 将新发现的候选合并到草稿，核对后点顶部「应用 … 项更改」。只点「拉取模型」不会提交设置。未应用的凭据、项目、区域或代理变更会暂停受影响的目录或检查操作，不以旧连接的数据冒充新连接。
 
 两张模型表采用与 Unified Router 相同的列表行：开关、显示名与模型 ID、上游默认摘要（上下文 · 输出 · 思考），以及「不在目录」「已改名」「自定义 …」标签。表头支持搜索，并可按全部、已启用、已隐藏、已自定义筛选；启用项排在前面，超过 15 个时分页。「恢复推荐」只清除手动开关，名称和参数保留。默认启用 Gemini 4 聊天型号，目录中仍提供的旧型号可自行开启。
 
 模型行的「参数」默认收起，展开后可编辑显示名和官方模型 ID 映射，并显示实际映射模型的 Google GenerateContent 兼容性。本地上下文预算、默认输出上限和思考深度用分段按钮选择：首段「默认（上游值）」表示不覆盖，与默认同名的档位合并到首段；上下文和输出还可填任意自定义数值。另可设置温度（型号开放时）和最多 5 条停止序列。上游容量、思考档位和温度开关来自[能力表](../src/adapter/gemini-control-policy.ts)，两条路由共用，按实测记录来源；Vertex 发布商目录不返回这些参数。表外型号不显示容量和档位，只保留可编辑的自定义数值。编辑后在页面顶部应用更改；「恢复参数默认」不更改名称、显示开关或模型映射。单次会话请求传入的输出、思考、温度或停止序列优先于对应默认值。
 
-模型改动合并成一份 `modelOverrides` 保存；清空显示名或映射等于移除该字段。已保存但当前目录缺失的 AI Studio 模型仍会标注「不在目录」，可搜索、编辑，或在参数里用「清除残留设置」删除该键。AI Studio 的键带 `aistudio-` 前缀、Vertex AI 带 `vertex-ai-` 前缀，各自只在对应页出现。Antigravity 家族的「即将下线」来自[官方下线记录](../src/adapter/model-retirement.ts)，与一般「旧版」分开。已过下线日的家族从列表移出，残留键随保存清理，可先撤销；未编辑的其他键保留。
+模型改动合并成一份 `modelOverrides` 保存；清空显示名或映射等于移除该字段。已保存但当前目录缺失的 AI Studio 模型仍会标注「不在目录」，可搜索、编辑，或在参数里用「清除残留设置」删除该键。AI Studio 的键带 `aistudio-` 前缀、Vertex AI 带 `vertex-ai-` 前缀，各自只在对应页出现。
+
+载入时按[退役表](../src/adapter/model-retirement.ts)检查残留配置：去掉旧 `antigravity-` 前缀和档位后缀后，家族 ID 与表项完全一致且已过下线日的键会移出草稿，随保存清理。`aistudio-` / `vertex-ai-` 键不受退役清理影响。保存前可放弃清理；未编辑的其他键保留。
 
 顶部「查看更改范围」列出本次要提交的字段和作用域，不显示字段值、代理地址、密钥或文件路径。「应用 … 项更改」按实际写入的顶层字段计数；逐模型覆盖是一项，其内可涉及两条路由。撤销仅丢弃设置草稿，不会撤回已写入的密钥。切换连接或关闭路由可能停止使用旧连接的生成请求；「已注册」只说明宿主注册了路由，不代表凭据或推理权限已经验证。
 
 AI Studio 仍在点「查看 AI Studio 用量」后才读取。已启用的 Vertex 则直接显示本机今日小计；「查看本地明细」按需展开。「刷新本地用量」不查云端配额、不取新价；「联网查配额」和「联网更新价格」只执行各自的联网请求。只有停留在此页时才定时读取本地统计。[用量与账单的区别](reference.md#用量配额与费用估算)
 
-不提供账户切换、删除目录条目或付费开关：停用只是不列入选择器，已知模型的显示名、上下文容量与路由仍保留。思考强度由 DSH 会话菜单选择，不在此维护第二份独立档位配置。只读 Profile 禁止修改；外部刷新不会覆盖未保存草稿，保存失败保留输入。
+不提供账户切换、删除上游目录条目或付费开关。停用只是不列入选择器，已知模型的显示名、上下文容量与路由仍保留。DSH 会话菜单中选择的思考强度优先于逐模型默认档位。只读 Profile 禁止修改；外部刷新不会覆盖未保存草稿，保存失败保留输入。
