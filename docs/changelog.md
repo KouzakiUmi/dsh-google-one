@@ -4,7 +4,9 @@
 
 记录源码与发布内容，不将本地构建、npm 发布和本机升级混为同一状态。日期采用 Asia/Hong_Kong。更早历史见 [Git 提交记录](https://github.com/KouzakiUmi/dsh-google-one/commits/main/)。
 
-## 未发布
+## 0.4.1 · 2026-12-14 · DSH RC2 兼容性
+
+- 为 DSH Core peer 显式增加 `0.3.0-rc.2`，保留 RC1 及既有版本支持；不改动登录、凭据或模型请求。
 
 - DSH `v0.3.0-rc.1`：补齐宿主 Core peer 声明，不改动已有 0.2.x／Alpha.1 开发依赖或登录方式。
 
