@@ -4,6 +4,10 @@
 
 记录源码与发布内容，不将本地构建、npm 发布和本机升级混为同一状态。日期采用 Asia/Hong_Kong。更早历史见 [Git 提交记录](https://github.com/KouzakiUmi/dsh-google-one/commits/main/)。
 
+## 未发布
+
+- DSH `v0.3.0-rc.1`：补齐宿主 Core peer 声明，不改动已有 0.2.x／Alpha.1 开发依赖或登录方式。
+
 ## 0.4.0 · 2026-12-13 · 移除 Antigravity ACP 子代理
 
 - 因上游条款执行带来的账号封禁风险，彻底移除 0.3.0 引入的 Antigravity ACP 子代理：删除 `google-one-antigravity` 组件、任务委派和额度工具、独立设置页签、`agyAntigravity` 远端、CLI 安装链、`./antigravity` 包导出及对应语言资源。插件只保留 AI Studio、Vertex AI 与 Colab，共享设置保持不变。
