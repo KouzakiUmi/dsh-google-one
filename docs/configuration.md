@@ -33,15 +33,15 @@ node <目标Profile>/node_modules/dsh-google-one/scripts/migrate-profile.mjs "<�
 
 | 字段 | 默认值 | 作用与限制 |
 |---|---|---|
-| `modelOverrides` | `{}` | 按模型 ID 设置：`enabled` 决定是否出现在选择器，默认只开 Gemini 4 聊天型号；`name` 覆盖显示名，`target` 指定上游型号，未填则使用原模型。`contextWindow` / `maxTokens` / `temperature` / `stop` / `reasoningEffort` 提供逐模型默认值。思考档位按实际型号映射为 `thinkingBudget`（2.5）或 `thinkingLevel`（3.x 及以后）；未指定且无默认档位时不发送思考字段。`effort` / `supportsImage` 仅为兼容旧配置保留，AI Studio 与 Vertex AI 构造请求时不读取这两项。[参数规则](reference.md#模型目录与请求项) |
+| `modelOverrides` | `{}` | 按模型 ID 设置：`enabled` 决定是否出现在选择器，默认只开 Gemini 4 与 Gemini Helium 聊天型号；`name` 覆盖显示名，`target` 指定上游型号，未填则使用原模型。`contextWindow` / `maxTokens` / `temperature` / `stop` / `reasoningEffort` 提供逐模型默认值。思考档位按实际型号映射为 `thinkingBudget`（2.5）或 `thinkingLevel`（3.x 及以后）；未指定且无默认档位时不发送思考字段。`effort` / `supportsImage` 仅为兼容旧配置保留，AI Studio 与 Vertex AI 构造请求时不读取这两项。[参数规则](reference.md#模型目录与请求项) |
 | `proxyUrl` | 未设置 | 显式出网代理；留空继承 Host 代理环境，Host 也未配置才直连。AI Studio 与 Vertex AI 两条 HTTP 路由出网都使用它。支持 HTTP / HTTPS CONNECT 与 SOCKS5（`socks5h` 等价 `socks5`），不支持 SOCKS4。 |
 | `proxyBypass` | 未设置 | 兼容既有配置的逗号分隔排除列表，支持域名匹配，不支持 CIDR；始终合并 localhost、127.0.0.1、::1。设置页不提供此控制项。 |
 | `aistudioEnabled` | `false` | 保存即注册或注销 `aistudio` 模型路由。设置页显示的「已注册」来自宿主注册表。模型发现另行使用该 key 请求 `GET /v1beta/models`，过滤支持 `generateContent` 的聊天模型。 |
 | `aistudioCredentialRef` | `AISTUDIO_API_KEY` | 供宿主查找 Gemini API key 的引用名。更改名称先应用草稿，随后才能向新引用写 key。「保存密钥（立即生效）」立即写入宿主凭据存储，成功后清空输入并重新读取掩码和目录。只读凭据由宿主管理。模型请求通过 `x-goog-api-key` 头传递实际 key。 |
 | `vertexEnabled` | `false` | 标准 Vertex AI 独立路由开关（保存即注册 / 注销 `vertex-ai` 路由）。 |
 | `vertexProject` | 空 | Google Cloud 项目 ID 或编号。留空按顺序读取 DSH Host 环境变量 `GOOGLE_CLOUD_PROJECT`、`VERTEXAI_PROJECT`。项目需启用 Vertex AI API，ADC 身份需有预测权限。生成请求带 `x-goog-user-project` 头标明项目。 |
-| `vertexLocation` | 空 | 生成位置：`global`、`us`、`eu` 或如 `us-central1`。留空按顺序读取 `GOOGLE_CLOUD_LOCATION`、`VERTEXAI_LOCATION`，均为空才使用 `global`。已有显式配置优先。模型目录按所选位置裁剪：`global` 提供全部，`us` / `eu` 提供 Flash 线加 Gemini 4，单个区域只提供 2.5 线；已有配置中的模型 ID 不会因刷新被删除。 |
-| `vertexModels` | `[]` | 已保存的 Gemini 发布商模型 ID。设置页通过「拉取模型」从 Google 发布商目录补充草稿，也可在列表下方按 ID 手动添加（只接受 `gemini-` 开头的聊天型号）；模型参数里的「移出列表」从草稿删除该 ID 并清掉这一行的设置。拉取不删除已有条目。保存后，默认只有 Gemini 4 文本对话型号进入选择器；其他对话型号可在列表手动启用。选择器仍使用原始 Google ID；`modelOverrides` 继续使用 `vertex-ai-` 前缀，与 `aistudio-` 的配置键隔离。 |
+| `vertexLocation` | 空 | 生成位置：`global`、`us`、`eu` 或如 `us-central1`。留空按顺序读取 `GOOGLE_CLOUD_LOCATION`、`VERTEXAI_LOCATION`，均为空才使用 `global`。已有显式配置优先。模型目录按所选位置裁剪：`global` 提供全部，`us` / `eu` 提供 Flash 线加 Gemini 4 / Helium，单个区域只提供 2.5 线；已有配置中的模型 ID 不会因刷新被删除。 |
+| `vertexModels` | `[]` | 已保存的 Gemini 发布商模型 ID。设置页通过「拉取模型」从 Google 发布商目录补充草稿，也可在列表下方按 ID 手动添加（只接受 `gemini-` 开头的聊天型号）；模型参数里的「移出列表」从草稿删除该 ID 并清掉这一行的设置。拉取不删除已有条目。保存后，默认只有 Gemini 4 与 Gemini Helium 文本对话型号进入选择器；其他对话型号可在列表手动启用。选择器仍使用原始 Google ID；`modelOverrides` 继续使用 `vertex-ai-` 前缀，与 `aistudio-` 的配置键隔离。 |
 | `vertexAuthMode` | 自动检测 | 取值 `auto`、`service-account`、`environment`、`gcloud`。旧配置没有此字段且已有服务账号路径时，沿用 `service-account`。见[四种来源](#vertex-ai-凭据来源)。 |
 | `vertexServiceAccountKey` | 空 | `service-account` 模式使用的 JSON 文件绝对路径。仅在选中此方式时显示，切换来源后保留路径供以后选回。Windows 支持盘符绝对路径及 `%APPDATA%` 展开。设置保存路径，密钥文件在 DSH Host 上读取。 |
 
@@ -125,7 +125,7 @@ Host 直接使用 `authorized_user` 或 `service_account` JSON 换取令牌时�
 
 Google One 设置页里，AI Studio 和 Vertex AI 共用一份草稿，「共享网络设置」位于两页下方。AI Studio 直接显示读取到的目录，修改启用项或参数才需应用。Vertex AI 将新发现的候选合并到草稿，核对后点顶部「应用 … 项更改」。只点「拉取模型」不会提交设置。未应用的凭据、项目、区域或代理变更会暂停受影响的目录或检查操作，不以旧连接的数据冒充新连接。
 
-两张模型表采用与 Unified Router 相同的列表行：开关、显示名与模型 ID、上游默认摘要（上下文 · 输出 · 思考），以及「不在目录」「已改名」「自定义 …」标签。表头支持搜索，并可按全部、已启用、已隐藏、已自定义筛选；启用项排在前面，超过 15 个时分页。「恢复推荐」只清除手动开关，名称和参数保留。默认启用 Gemini 4 聊天型号，目录中仍提供的旧型号可自行开启。
+两张模型表采用与 Unified Router 相同的列表行：开关、显示名与模型 ID、上游默认摘要（上下文 · 输出 · 思考），以及「不在目录」「已改名」「自定义 …」标签。表头支持搜索，并可按全部、已启用、已隐藏、已自定义筛选；启用项排在前面，超过 15 个时分页。「恢复推荐」只清除手动开关，名称和参数保留。默认启用 Gemini 4 与 Gemini Helium 聊天型号，目录中仍提供的旧型号可自行开启。
 
 模型行的「参数」默认收起，展开后可编辑显示名和官方模型 ID 映射，并显示实际映射模型的 Google GenerateContent 兼容性。本地上下文预算、默认输出上限和思考深度用分段按钮选择：首段「默认（上游值）」表示不覆盖，与默认同名的档位合并到首段；上下文和输出还可填任意自定义数值。另可设置温度（型号开放时）和最多 5 条停止序列。上游容量、思考档位和温度开关来自[能力表](../src/adapter/gemini-control-policy.ts)，两条路由共用，按实测记录来源；Vertex 发布商目录不返回这些参数。表外型号不显示容量和档位，只保留可编辑的自定义数值。编辑后在页面顶部应用更改；「恢复参数默认」不更改名称、显示开关或模型映射。单次会话请求传入的输出、思考、温度或停止序列优先于对应默认值。
 

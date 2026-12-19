@@ -4,6 +4,11 @@
 
 记录源码与发布内容，不将本地构建、npm 发布和本机升级混为同一状态。日期采用 Asia/Hong_Kong。更早历史见 [Git 提交记录](https://github.com/KouzakiUmi/dsh-google-one/commits/main/)。
 
+## 0.4.2 · 2026-12-19 · Gemini Helium 模型参数
+
+- 修复 AI Studio 与 Vertex AI 中 Gemini Helium 的模型参数：能力表新增 `gemini-helium` 与 AI Studio 旧式别名 `gemini-4-helium`，上下文 1,048,576、输出 65,536、开放温度，思考档位为 `minimal / low / medium / high / xhigh`，默认 `high`。两条路由同时把 Helium 视为当前代默认启用型号，不再按「非 4 系」默认关闭。
+- Vertex 位置表在 `us` / `eu` 多区域加入 `gemini-helium`；`global` 与单区域规则不变。AI Studio 目录探测确认两个 ID 的容量与 `maxTemperature: 2`，Vertex 发布商目录只列出 `gemini-helium`；本机账号生成探针受 402 / 403 计费限制，思考档位与默认值沿用官方发布说明，未重新逐档实测。
+
 ## 0.4.1 · 2026-12-14 · DSH RC2 兼容性
 
 - 为 DSH Core peer 显式增加 `0.3.0-rc.2`，保留 RC1 及既有版本支持；不改动登录、凭据或模型请求。

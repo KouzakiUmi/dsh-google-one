@@ -81,7 +81,7 @@ dsh plugin --profile web add ./dsh-google-one-0.4.0.tgz
 
 ## 模型目录与请求项
 
-设置页的模型列表把启用项放在前面。「旧版」表示默认隐藏的历史聊天型号，仍可手动启用。AI Studio 与 Vertex AI 默认只开启 Gemini 4 文本对话模型。两条路由可共享相同的原始 Google 模型 ID，靠 provider 区分；旧的带前缀 ID 仍可续用原会话，配置键也无需迁移。专用的图像生成、语音、视频、音乐和向量嵌入模型不会出现在聊天选择器。
+设置页的模型列表把启用项放在前面。「旧版」表示默认隐藏的历史聊天型号，仍可手动启用。AI Studio 与 Vertex AI 默认只开启 Gemini 4 与 Gemini Helium 文本对话模型。两条路由可共享相同的原始 Google 模型 ID，靠 provider 区分；旧的带前缀 ID 仍可续用原会话，配置键也无需迁移。专用的图像生成、语音、视频、音乐和向量嵌入模型不会出现在聊天选择器。
 
 - AI Studio 目录实时发现（`GET /v1beta/models`，过滤 `supportedGenerationMethods` 含 `generateContent` 的文本模型并排除非聊天模态），容量取 `inputTokenLimit` / `outputTokenLimit`，不做 curated allowlist；目录键带 `aistudio-` 前缀。
 - Vertex AI 目录来自 Model Garden 发布商目录（按所选位置裁剪候选），目录键带 `vertex-ai-` 前缀；已有模型配置不会被拉取操作删除。
@@ -94,9 +94,9 @@ dsh plugin --profile web add ./dsh-google-one-0.4.0.tgz
 
 | 请求项 | 行为 |
 |---|---|
-| `reasoningEffort` | 两条路由共用档位表。Gemini 4 Hydrogen / Neon 支持 `low/medium/high/xhigh`，Argon / Carbon 支持 `low/medium/high`；3.x 按具体型号提供档位。3.x 和 4 使用 `thinkingLevel`。2.5 的 `minimal/medium/high` 映射为 `thinkingBudget`（Pro 128 / 8192 / 32768，Flash 与 Flash-Lite 512 / 8192 / 24576）。显式指定不支持的档位报 `UNSUPPORTED_REASONING_EFFORT`。 |
+| `reasoningEffort` | 两条路由共用档位表。Gemini Helium（`gemini-helium` 及 AI Studio 别名 `gemini-4-helium`）支持 `minimal/low/medium/high/xhigh`，默认 `high`；Gemini 4 Hydrogen / Neon 支持 `low/medium/high/xhigh`，Argon / Carbon 支持 `low/medium/high`；3.x 按具体型号提供档位。3.x 和 4 使用 `thinkingLevel`。2.5 的 `minimal/medium/high` 映射为 `thinkingBudget`（Pro 128 / 8192 / 32768，Flash 与 Flash-Lite 512 / 8192 / 24576）。显式指定不支持的档位报 `UNSUPPORTED_REASONING_EFFORT`。 |
 | `maxTokens` | 映射为 `generationConfig.maxOutputTokens`。应用已保存的默认值时，按型号输出上限（未知时为 1,000,000）与上下文窗口减 1（已知时）取较小值封顶。单次请求显式传值必须是范围内的正整数，越界报 `INVALID_ARGS`，不自动下调。 |
-| `temperature` | 映射为 `generationConfig.temperature`，能力表列出的 3.x 和 4 型号均允许自定义。支持时须为 0–2 的有限数值，否则报 `INVALID_ARGS`；不支持的型号不发送该字段。 |
+| `temperature` | 映射为 `generationConfig.temperature`，能力表列出的 3.x、4 与 Gemini Helium 型号均允许自定义。支持时须为 0–2 的有限数值，否则报 `INVALID_ARGS`；不支持的型号不发送该字段。 |
 | `stop` | 映射为 `generationConfig.stopSequences`。最多 5 条，每条须含非空白字符且长度不超过 256。显式请求违反限制时报 `INVALID_ARGS`，不截断。 |
 
 ## 出网代理
@@ -125,9 +125,9 @@ dsh plugin --profile web add ./dsh-google-one-0.4.0.tgz
 | AI Studio `INVALID_REPLAY_STATE` | 当前工具历史缺少 Google 思考签名，重试原请求无法补回。 | 重新发起一轮或新会话；插件不伪造入站签名。 |
 | 有 token，但查不到实扣金额 | 模型回执返回的是用量，不是金额。 | Vertex 面板仅展示有证据的目录价小计；实际扣款以 Google Cloud 账单为准。 |
 | 模型可用性随 key / 项目而异 | 目录会列出对当前 key 或项目不可生成的模型（如 `gemini-2.5-flash` 对新用户停用，生成返回 404 并推荐可用型号）。 | 选择这类模型时 adapter 报可读的 404 上游原话；插件不做逐模型探测过滤，改选目录中可用的模型即可。 |
-| 思考档位按型号不同 | AI Studio 与 Vertex AI 的 Gemini 4 Hydrogen / Neon 都提供 `xhigh`，其他型号以能力表为准。 | 按实际映射型号选择档位；显式传入不支持的值会报 `UNSUPPORTED_REASONING_EFFORT`。 |
+| 思考档位按型号不同 | AI Studio 与 Vertex AI 的 Gemini Helium 提供 `minimal`–`xhigh` 五档，Gemini 4 Hydrogen / Neon 提供 `xhigh`，其他型号以能力表为准。 | 按实际映射型号选择档位；显式传入不支持的值会报 `UNSUPPORTED_REASONING_EFFORT`。 |
 | 图片输入未接入 | 两条路由首期只声明文本输入。 | 图片块请求报 `UNSUPPORTED_MODALITY`；先把图片内容转成文本再发送。 |
-| 温度并非总可用 | 能力表列出的 3.x 和 4 型号都支持自定义温度，表外型号不一定支持。 | 按实际映射型号查看「参数」；不支持的型号不发送 `temperature`。 |
+| 温度并非总可用 | 能力表列出的 3.x、4 与 Gemini Helium 型号都支持自定义温度，表外型号不一定支持。 | 按实际映射型号查看「参数」；不支持的型号不发送 `temperature`。 |
 | Vertex 区域可用性 | `global` / `us` / `eu` 与单区域提供的型号不同，目录按所选位置裁剪。 | 选不到需要的型号时改 `vertexLocation` 后重新拉取；已有模型配置不受拉取影响。 |
 | 上下文容量未知 | 目录和能力表均未提供容量，且没有手动设置上下文窗口。 | 宿主压缩引擎对无容量路由会报错；优先选择已知容量的型号，或在该模型的 `modelOverrides` 条目中设置 `contextWindow`。 |
 

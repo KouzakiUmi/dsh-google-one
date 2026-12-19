@@ -412,6 +412,7 @@ describe('退役模型表：client 内置表与 host 单一规则源一致', () 
     const clientFn = new Function('id', `${shared}\nreturn defaultChatModelEnabled(id)`) as (id: string) => boolean
     const ids = [
       'aistudio-gemini-4-argon', 'aistudio-gemini-4.5-flash', 'gemini-4-hydrogen',
+      'aistudio-gemini-helium', 'vertex-ai-gemini-helium', 'aistudio-gemini-4-helium',
       'aistudio-gemini-3.8-flash', 'aistudio-gemini-3-pro', 'aistudio-gemini-2.5-flash',
       'aistudio-gemini-2.0-flash', 'aistudio-gemini-1.5-pro', 'aistudio-gemini-1.0-pro',
       'aistudio-gemma-3-27b-it', 'aistudio-learnlm-2.0-flash-experimental', '',

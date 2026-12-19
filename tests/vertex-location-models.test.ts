@@ -11,6 +11,7 @@ describe('Vertex location model table', () => {
   it('serves the Flash line and Gemini 4 at the us and eu multi-regions', () => {
     for (const location of ['us', 'eu', 'US']) {
       expect(locationServesModel(location, 'gemini-4-neon')).toBe(true)
+      expect(locationServesModel(location, 'gemini-helium')).toBe(true)
       expect(locationServesModel(location, 'gemini-3.8-flash')).toBe(true)
       expect(locationServesModel(location, 'gemini-3.1-pro-preview')).toBe(false)
       expect(locationServesModel(location, 'gemini-2.5-pro')).toBe(false)
@@ -23,6 +24,7 @@ describe('Vertex location model table', () => {
     }
     expect(locationServesModel('asia-southeast1', 'gemini-3.5-flash')).toBe(false)
     expect(locationServesModel('asia-southeast1', 'gemini-4-hydrogen')).toBe(false)
+    expect(locationServesModel('asia-southeast1', 'gemini-helium')).toBe(false)
   })
 
   it('keeps the caller order and drops ids that are not publisher models', () => {

@@ -21,6 +21,7 @@ const GEMINI_25_FLASH_BUDGETS = { minimal: 512, medium: 8192, high: 24576 } as c
 const LOW_TO_HIGH = ['low', 'medium', 'high'] as const
 const MINIMAL_TO_HIGH = ['minimal', 'low', 'medium', 'high'] as const
 const LOW_TO_XHIGH = ['low', 'medium', 'high', 'xhigh'] as const
+const MINIMAL_TO_XHIGH = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const
 
 interface LevelModel {
   readonly contextWindow: number
@@ -32,7 +33,7 @@ interface LevelModel {
 /**
  * Gemini 3.x / 4 文本对话型号的能力表（thinkingLevel 语义）。
  *
- * 来源（2026-12-11 实测）：
+ * 来源（2026-12-11 实测；Helium 为 2026-12-19 目录元数据与官方发布说明）：
  * - 上下文与输出取 AI Studio `GET /v1beta/models` 的 `inputTokenLimit` / `outputTokenLimit`。
  *   Vertex 发布商目录（含 `PUBLISHER_MODEL_VIEW_FULL`）不返回容量，两条路由共用这张表；
  *   Vertex v1 对 3.x 拒绝 `maxOutputTokens` 65,537，与 65,536 上限一致。
@@ -40,8 +41,15 @@ interface LevelModel {
  *   Vertex 上 4 Neon / Carbon 因项目缺付费账单、4 Argon 因 429 未能逐档复核，沿用 AI Studio 结果。
  * - 温度：上述型号在两条路由均接受 `temperature`，目录声明 `maxTemperature: 2`。
  * - 默认档位只保留有来源的值，其余不声明，界面显示「跟随官方」。
+ * - Gemini Helium（2026-12-18 发布，替代 Gemini 4 Hydrogen）：AI Studio 目录同时列出
+ *   `gemini-helium` 与旧式别名 `gemini-4-helium`，Vertex 发布商目录只有 `gemini-helium`；
+ *   两者声明 1M 上下文、64K 输出与 `maxTemperature: 2`。官方公布五档思考
+ *   minimal / low / medium / high / xhigh，默认 high。当前账号生成探针受 402 / 403
+ *   计费限制，未逐档复核，沿用以上公布口径。
  */
 const LEVEL_MODELS = new Map<string, LevelModel>([
+  ['gemini-helium', { contextWindow: 1_048_576, maxOutputTokens: 65_536, efforts: MINIMAL_TO_XHIGH, defaultEffort: 'high' }],
+  ['gemini-4-helium', { contextWindow: 1_048_576, maxOutputTokens: 65_536, efforts: MINIMAL_TO_XHIGH, defaultEffort: 'high' }],
   ['gemini-4-hydrogen', { contextWindow: 1_048_576, maxOutputTokens: 65_536, efforts: LOW_TO_XHIGH, defaultEffort: 'high' }],
   ['gemini-4-neon', { contextWindow: 1_048_576, maxOutputTokens: 65_536, efforts: LOW_TO_XHIGH, defaultEffort: 'high' }],
   ['gemini-4-argon', { contextWindow: 1_048_576, maxOutputTokens: 32_768, efforts: LOW_TO_HIGH, defaultEffort: 'medium' }],

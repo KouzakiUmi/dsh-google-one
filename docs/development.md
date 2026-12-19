@@ -106,6 +106,11 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 - 模型参数（2026-12-11 实测）：AI Studio `GET /v1beta/models` 读取容量；两条路由逐档发送 `thinkingLevel`、`temperature`、`maxOutputTokens` 65,536 / 65,537 的短请求。AI Studio 10 个 3.x / 4 型号全部完成；Vertex `global` 完成 4 Hydrogen、3.8 / 3.7 / 3.5 Flash、3.5 / 3.1 Flash-Lite、3.1 Pro Preview。4 Neon / Carbon 因项目缺合格付费账单（403）、4 Argon 因 429 未在 Vertex 复核，3.6 Flash 与 2.5 线在该项目 `global` 返回 404。结果写入 `src/adapter/gemini-control-policy.ts`。
 - 预览包 `0.3.1-preview.2` 已安装到本机 DSH Go 的 `web` Profile 并由插件管理器确认生效；新界面未做截图或 GUI 实机核对（本机无头 Chrome 超时，手机操控关闭）。
 
+## 0.4.2：Gemini Helium 参数
+
+- 能力表新增 `gemini-helium` 与 `gemini-4-helium`（1,048,576 上下文 / 65,536 输出、开放温度、`minimal`–`xhigh` 五档思考、默认 `high`）；两条路由默认启用 Helium，Vertex `us` / `eu` 位置表加入 `gemini-helium`。
+- 2026-12-19 核对：AI Studio `GET /v1beta/models` 同时列出两个 ID，均返回 `inputTokenLimit` / `outputTokenLimit` 与 `maxTemperature: 2`；Vertex 发布商目录（`global`）只列出 `gemini-helium`，不含 `gemini-4-helium`。AI Studio 生成探针返回 402（预付费额度耗尽），Vertex 返回 403（需要合格付费账单账号），因此未逐档实测 `thinkingLevel`；档位与默认 `high` 取自官方发布说明。`npm run check` 全绿（38 个测试文件，454 通过 / 3 跳过，跳过的为 Windows 专用 ADC 用例），生产构建通过。
+
 ## 0.3.0 本地验证
 
 本版覆盖以下验收场景。使用隔离宿主或模拟响应的步骤不会消耗个人账号权益。

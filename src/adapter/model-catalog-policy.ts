@@ -21,6 +21,11 @@ export function isGemini4Model(id: string): boolean {
   return geminiMajor(id) === 4
 }
 
+/** Gemini Helium 去掉版本号 4 后的家族名；兼容 AI Studio 的旧式 `gemini-4-helium` 别名。 */
+export function isHeliumModel(id: string): boolean {
+  return /^gemini-(?:4-)?helium$/u.test(bareModelId(id))
+}
+
 /** UI version marker; official shutdowns are tracked separately per route. */
 export function isLegacyModel(id: string): boolean {
   const major = geminiMajor(id)
@@ -32,7 +37,7 @@ export function isLegacyModel(id: string): boolean {
 
 export function defaultChatModelEnabled(id: string): boolean {
   if (isNonChatModel(id) || isLegacyModel(id)) return false
-  return !/^(?:aistudio|vertex-ai)-/u.test(id) || isGemini4Model(id)
+  return !/^(?:aistudio|vertex-ai)-/u.test(id) || isGemini4Model(id) || isHeliumModel(id)
 }
 
 /** Short provider-scoped labels; preserve the model variant and leave custom labels to overrides. */
@@ -51,5 +56,5 @@ export function catalogDisplayName(id: string, fallback?: string): string {
   if (!label || bareModelId(label) === model) return pretty
   // Do not infer model versions or rename explicit branded labels.
   return label.replace(/^gemini(?=\s)/iu, 'Gemini').replace(/\bflash[ -]lite\b/iu, 'Flash-Lite')
-    .replace(/\b(hydrogen|neon|argon)\b/giu, word => word[0]!.toUpperCase() + word.slice(1).toLowerCase())
+    .replace(/\b(hydrogen|helium|neon|argon)\b/giu, word => word[0]!.toUpperCase() + word.slice(1).toLowerCase())
 }

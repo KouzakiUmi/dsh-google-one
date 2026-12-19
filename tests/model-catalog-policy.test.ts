@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { catalogDisplayName, defaultChatModelEnabled, isGemini4Model, isLegacyModel, isNonChatModel } from '../src/adapter/model-catalog-policy.js'
+import { catalogDisplayName, defaultChatModelEnabled, isGemini4Model, isHeliumModel, isLegacyModel, isNonChatModel } from '../src/adapter/model-catalog-policy.js'
 
 describe('shared chat catalog policy', () => {
   it.each(['gemini-4-flash-image-preview', 'vertex-ai-gemini-4-native-audio', 'aistudio-gemini-embedding-001', 'imagen4-ultra', 'veo3', 'nano-banana-pro-preview', 'publishers/google/models/gemini-4-tts'])('filters dedicated modality %s', id => {
@@ -18,14 +18,23 @@ describe('shared chat catalog policy', () => {
     expect(isGemini4Model('aistudio-gemini-40-test')).toBe(false)
     expect(isGemini4Model('aistudio-gemini-4o-test')).toBe(false)
     expect(defaultChatModelEnabled('aistudio-gemini-4.1-test')).toBe(true)
+    expect(defaultChatModelEnabled('aistudio-gemini-helium')).toBe(true)
+    expect(defaultChatModelEnabled('vertex-ai-gemini-helium')).toBe(true)
+    expect(defaultChatModelEnabled('aistudio-gemini-4-helium')).toBe(true)
     expect(defaultChatModelEnabled('vertex-ai-gemini-5-preview')).toBe(false)
     expect(defaultChatModelEnabled('antigravity-gemini-3.8-flash')).toBe(false)
     expect(defaultChatModelEnabled('antigravity-claude-opus-5-5')).toBe(true)
+    expect(isHeliumModel('gemini-helium')).toBe(true)
+    expect(isHeliumModel('vertex-ai-gemini-4-helium')).toBe(true)
+    expect(isHeliumModel('gemini-4-hydrogen')).toBe(false)
+    expect(isLegacyModel('aistudio-gemini-helium')).toBe(false)
   })
 
   it('formats raw Gemini IDs and keeps observed brand names intact', () => {
     expect(catalogDisplayName('vertex-ai-gemini-3.5-flash-lite-preview')).toBe('Gemini 3.5 Flash-Lite Preview')
     expect(catalogDisplayName('gemini-4-hydrogen', 'gemini 4 HYDROGEN')).toBe('Gemini 4 Hydrogen')
+    expect(catalogDisplayName('gemini-helium')).toBe('Gemini Helium')
+    expect(catalogDisplayName('gemini-4-helium')).toBe('Gemini 4 Helium')
     expect(catalogDisplayName('gemini-4-neon', 'Gemini Neon Canary')).toBe('Gemini Neon Canary')
     expect(catalogDisplayName('antigravity-claude-opus-5-5', 'Claude Opus 5.5')).toBe('Claude Opus 5.5')
   })
