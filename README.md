@@ -14,6 +14,10 @@
 
 ---
 
+> **需要原来的 Antigravity ACP 功能？** 请前往 [AlaIchhe/dsh-antigravity-acp](https://github.com/AlaIchhe/dsh-antigravity-acp) 查看安装说明、获取更新或反馈问题。
+>
+> 我已停止维护原来的 Antigravity ACP 项目。很高兴 AlaIchhe 正式接手，沿用原名继续开发。原项目以 [MIT 许可证](LICENSE) 开源，作为原作者，我完全支持他继续维护这个项目。
+
 ## 快速开始
 
 使用目标 DSH Profile 的插件管理器安装 `dsh-google-one@0.4.0`（已[移除 Antigravity 子代理](docs/changelog.md)）。在公共 CLI 中可运行下面的命令。[安装与更新](docs/reference.md#安装与更新)
