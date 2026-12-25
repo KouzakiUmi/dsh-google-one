@@ -4,6 +4,10 @@
 
 记录源码与发布内容，不将本地构建、npm 发布和本机升级混为同一状态。日期采用 Asia/Hong_Kong。更早历史见 [Git 提交记录](https://github.com/KouzakiUmi/dsh-google-one/commits/main/)。
 
+## 0.4.3 · 2026-12-25 · DSH 宿主兼容性
+
+- DSH 宿主兼容性只声明最低版本，不再设置宿主硬上限；保留已知 npm 预发布元组与独立依赖的 ABI 约束。已验证 DSH 0.4.0-alpha.1 宿主准入及模块导入；不代表全部未来宿主 API 均已实测。
+
 ## 0.4.2 · 2026-12-19 · Gemini Helium 模型参数
 
 - 修复 AI Studio 与 Vertex AI 中 Gemini Helium 的模型参数：能力表新增 `gemini-helium` 与 AI Studio 旧式别名 `gemini-4-helium`，上下文 1,048,576、输出 65,536、开放温度，思考档位为 `minimal / low / medium / high / xhigh`，默认 `high`。两条路由同时把 Helium 视为当前代默认启用型号，不再按「非 4 系」默认关闭。
