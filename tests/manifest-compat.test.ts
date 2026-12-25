@@ -18,6 +18,7 @@ const root = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
   name: string
   version: string
+  engines: { dsh: string }
   dependencies: Record<string, string>
   devDependencies: Record<string, string>
   peerDependencies?: Record<string, string>
@@ -106,12 +107,16 @@ describe('宿主兼容性声明', () => {
     for (const name of names) expect(manifest.devDependencies[name], name).toBe(coreBaseline)
   })
 
-  it('覆盖已对齐的 Core 与同一发布线，不接受旧核心和下一补丁预发布', () => {
+  it('宿主只声明最低版本，并接纳未来预发布', () => {
+    expect(manifest.engines.dsh).toBe('>=0.2.2-rc.1')
+    expect(satisfies('0.4.0-alpha.1', manifest.engines.dsh)).toBe(true)
+    expect(satisfies('9.0.0-alpha.1', manifest.engines.dsh)).toBe(true)
+    expect(satisfies('0.2.1', manifest.engines.dsh)).toBe(false)
     for (const [name, range] of peers) {
-      for (const version of [coreBaseline, '0.2.2-rc.6', '0.2.2', '0.2.3-alpha.4', '0.2.3', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2']) {
+      for (const version of [coreBaseline, '0.2.2-rc.6', '0.2.2', '0.2.3-alpha.4', '0.2.3', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.4.0-alpha.1', '0.4.0', '9.0.0-alpha.1']) {
         expect(satisfies(version, range), `${name} 应满足 ${version}`).toBe(true)
       }
-      for (const version of ['0.2.1', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.3-alpha.2', '0.3.0-alpha.0', '0.3.0-alpha.2', '0.3.0-rc.3', '0.3.0']) {
+      for (const version of ['0.2.1', '0.2.2-alpha.1', '0.2.2-rc.0']) {
         expect(satisfies(version, range), `${name} 不应满足 ${version}`).toBe(false)
       }
     }
@@ -134,7 +139,7 @@ describe('宿主兼容性声明', () => {
     for (const [name, range] of peers) {
       expect(range, `${name} 不应使用 || 枚举精确版本`).not.toMatch(/\|\|\s*\d/)
       expect(range).toMatch(/>=/)
-      expect(range).toMatch(/</)
+      expect(range).not.toMatch(/</)
     }
   })
 
@@ -142,7 +147,7 @@ describe('宿主兼容性声明', () => {
     // 0.1.10 实际使用的枚举写法。
     const historical = '0.2.0-rc.2 || 0.2.1-alpha.1 || 0.2.1-alpha.2 || 0.2.1-alpha.3'
     expect(historical).toMatch(/\|\|\s*\d/) // 会被「不应使用 || 枚举精确版本」击中
-    // 旧的宽范围会放行本版已经不使用的 rc.3。
+    // 旧的宽范围会放行后续 rc.3。
     expect(satisfies('0.2.2-rc.3', '>=0.2.2-0 <0.3.0-0')).toBe(true)
   })
 

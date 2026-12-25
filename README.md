@@ -80,12 +80,14 @@ AI Studio 与 Vertex AI 两条 HTTP 路由共用 `proxyUrl` / `proxyBypass`。�
 | 项目 | 当前声明 / 证据 |
 |---|---|
 | Node.js | `>=22.19` |
-| DSH 宿主版本（`engines.dsh`） | `>=0.2.2-rc.1 <0.3.1-0`；支持该字段的宿主仅按它判定插件版本兼容性 |
-| DSH Core peer 范围（npm 安装条件） | `>=0.2.2-rc.1 <0.2.2-rc.3 \|\| >=0.2.2-rc.5 <0.2.3-0 \|\| >=0.2.3-alpha.3 <0.2.4-0`；运行期使用宿主的 LLM、子进程、Typert、附件和凭据模块 |
-| Cordis peer 范围 | `~4.1.0 \|\| ~4.2.0-alpha.2` |
+| DSH 宿主版本（`engines.dsh`） | `>=0.2.2-rc.1`；支持该字段的宿主仅按它判定插件版本兼容性 |
+| DSH Core peer 范围（npm 安装条件） | `>=0.2.2-rc.1 \|\| >=0.2.3-alpha.3 \|\| >=0.3.0-alpha.1 \|\| >=0.4.0-0`；运行期使用宿主的 LLM、子进程、Typert、附件和凭据模块 |
+| Cordis peer 范围 | `~4.1.0 \|\| ~4.2.0-alpha.2 \|\| >=4.2.2-alpha.3 <5.0.0-0` |
 | 开发契约基准 | DSH Core **0.2.3-alpha.3**、Cordis **4.2.0-alpha.2**（DSH NEXT 2.0.25-next 内置） |
 | 上游协议 | AI Studio `generativelanguage.googleapis.com/v1beta`、Vertex AI `aiplatform.googleapis.com` REST v1。 |
 | 验证范围 | 设置页和控件由真实 React 组件配合模拟宿主验证。新鉴权方式尚待真实云账号逐一验收，Colab 的账号余额、付费 VM 与实际执行也待验证。[开发与验证](docs/development.md) · [AI Studio 早期上游实测](docs/aistudio-provider-design.md#11-真实-key-探针核实结论2026-11-27) |
+
+DSH 宿主仅检查最低版本并包含预发布；npm 对新预发布元组有单独的 SemVer 规则。没有硬上限不表示未来的 API 都经过实机测试。
 
 插件复用宿主的核心模块，不私装固定的旧版本。附件和凭据**服务**仍按功能使用：没有附件服务时可文本聊天，没有凭据服务时 AI Studio 无法读取 API key。[完整声明与验证方法](docs/development.md)
 
