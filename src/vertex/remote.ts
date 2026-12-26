@@ -61,16 +61,17 @@ function parseAuthResult(value: unknown): VertexAuthStatus {
   return value as unknown as VertexAuthStatus
 }
 
-function parseQuotaRequest(value: unknown): VertexQuotaRequest {
+// The gateway passes the decoded object to the service. Keep the same shape for direct calls.
+function parseQuotaRequest(value: unknown): { scope: SavedScope; models?: string[] } {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid AgYVertexQuotaRequest')
   const record = value as Record<string, unknown>
   const scope = parseScope(record.scope)
   let models: string[] | undefined
   if (record.models !== undefined) {
-    if (!Array.isArray(record.models) || record.models.length > 256 || !record.models.every(item => typeof item === 'string' && item.length > 0 && item.length <= 128)) throw new TypeError('Invalid AgYVertexQuotaRequest.models')
+    if (!Array.isArray(record.models) || record.models.length > 512 || !record.models.every(item => typeof item === 'string' && item.length > 0 && item.length <= 128)) throw new TypeError('Invalid AgYVertexQuotaRequest.models')
     models = record.models as string[]
   }
-  return { ...scope, ...(models === undefined ? {} : { models }) }
+  return { scope, ...(models === undefined ? {} : { models }) }
 }
 
 function parseScope(value: unknown): SavedScope {
@@ -141,12 +142,13 @@ function parseQuotaResult(value: unknown): VertexQuotaResult {
     || !Array.isArray(value.metrics) || value.metrics.length > 32 || !Array.isArray(value.usage) || value.usage.length > 128) throw invalid()
   for (const metric of value.metrics) {
     if (!isRecord(metric) || typeof metric.metric !== 'string' || typeof metric.displayName !== 'string' || typeof metric.unit !== 'string'
+      || (metric.truncated !== undefined && typeof metric.truncated !== 'boolean')
       || !Array.isArray(metric.limits) || metric.limits.length > 40
-      || !metric.limits.every(limit => isRecord(limit) && typeof limit.value === 'number' && Number.isFinite(limit.value) && limit.value >= 0
+      || !metric.limits.every(limit => isRecord(limit) && typeof limit.value === 'number' && Number.isSafeInteger(limit.value) && limit.value >= -1
         && (limit.dimensions === undefined || isRecord(limit.dimensions) && Object.entries(limit.dimensions).every(([key, dim]) => typeof key === 'string' && typeof dim === 'string')))) throw invalid()
   }
   for (const point of value.usage) {
-    if (!isRecord(point) || typeof point.metric !== 'string' || typeof point.value !== 'number' || !Number.isFinite(point.value)
+    if (!isRecord(point) || typeof point.metric !== 'string' || typeof point.value !== 'number' || !Number.isFinite(point.value) || point.value < 0
       || typeof point.endTime !== 'string' || !Number.isFinite(Date.parse(point.endTime)) || !isRecord(point.dimensions)
       || !Object.values(point.dimensions).every(dim => typeof dim === 'string')
       || (point.location !== undefined && (typeof point.location !== 'string' || !/^[a-z0-9-]{1,100}$/u.test(point.location)))) throw invalid()
@@ -192,7 +194,7 @@ export const AGY_VERTEX_INVOCATIONS: readonly InvocationDescriptor[] = [{
 }, {
   id: `${PACKAGE_NAME}#${AGY_VERTEX_SERVICE}/quotas`, service: AGY_VERTEX_SERVICE, namespace: AGY_VERTEX_SERVICE,
   method: 'quotas', invocation: { kind: 'direct' },
-  parameters: [{ name: 'request', wire: 'request', source: 'json', acceptsUndefined: true, codec: { mode: 'strict', typeSymbol: `${PACKAGE_NAME}#AgYVertexQuotaRequest`, create: () => ({ parse: parseQuotaRequest }) } }],
+  parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'strict', typeSymbol: `${PACKAGE_NAME}#AgYVertexQuotaRequest`, create: () => ({ parse: parseQuotaRequest }) } }],
   result: { mode: 'strict', typeSymbol: `${PACKAGE_NAME}#AgYVertexQuotaResult`, create: () => ({ parse: parseQuotaResult }) },
 }, {
   id: `${PACKAGE_NAME}#${AGY_VERTEX_SERVICE}/pricing`, service: AGY_VERTEX_SERVICE, namespace: AGY_VERTEX_SERVICE,
@@ -227,14 +229,14 @@ export class AgYVertexService extends TypertRemoteService {
   }
 
   async quotas(request: unknown): Promise<VertexQuotaResult> {
-    const parsed = parseQuotaRequest(request)
+    const { scope, ...filters } = parseQuotaRequest(request)
     const matches = () => {
       const saved = this._options.savedScope()
-      return saved.project === parsed.project && saved.location === parsed.location
+      return saved.project === scope.project && saved.location === scope.location
     }
     const changed = { status: 'error', message: 'Vertex AI 配置已变更，请重新刷新配额。' } as const
     if (!matches()) return changed
-    const result = await this._options.quotas(parsed)
+    const result = await this._options.quotas({ ...scope, ...filters })
     return matches() ? result : changed
   }
 

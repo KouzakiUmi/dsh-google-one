@@ -911,6 +911,32 @@ window.__ModuleLoader__.load({
       return [base_model ?? base_model_id_and_resolution, ...Object.entries(others).map(([key, value]) => `${key}=${String(value)}`)].filter(Boolean).join(' · ')
     }
 
+    function quotaLabel(metric, fallback, location) {
+      const name = metric.replace(/\/usage$/u, '').split('/').pop()
+      const parts = /^(global_|us_multi_region_|eu_multi_region_)?(generate_content|online_prediction)_(requests|input_tokens|output_tokens)_/u.exec(name)
+      if (!parts) return fallback || name
+      const region = parts[1]?.split('_')[0]
+      const kind = parts[2] === 'online_prediction' ? t('在线预测') : t('内容生成')
+      const quantity = parts[3] === 'requests' ? t('请求数') : parts[3] === 'input_tokens' ? t('输入 token') : t('输出 token')
+      return [region === location ? undefined : region, kind, quantity].filter(Boolean).join(' · ')
+    }
+
+    function VertexQuotaGroup({ metric }) {
+      const period = metric.unit.includes('/min/') ? t('每分钟') : metric.unit.includes('/d/') ? t('每日') : metric.unit
+      const fixed = metric.limits.filter(limit => limit.value !== -1)
+      const uncapped = metric.limits.filter(limit => limit.value === -1)
+      const row = (limit, index) => h('div', { key: index, style: { opacity: .85 } },
+        formatVertexQuotaDimensions(limit.dimensions) || t('默认限额'), ': ',
+        limit.value === -1 ? t('无固定上限') : formatVertexNumber(limit.value))
+      const more = (label, limits) => h('details', null, h('summary', { style: { cursor: 'pointer', listStyle: 'none' } }, label), limits.map(row))
+      return h('div', { style: { display: 'grid', gap: '2px', marginTop: '4px' } },
+        h('strong', { title: metric.metric + ' ' + metric.unit }, [quotaLabel(metric.metric, metric.displayName), period].filter(Boolean).join(' · ')),
+        fixed.slice(0, 8).map(row),
+        fixed.length > 8 ? more(t('另有 {count} 条限额', { count: fixed.length - 8 }), fixed.slice(8)) : null,
+        uncapped.length > 2 ? more(t('无固定上限（{count} 条）', { count: uncapped.length }), uncapped) : uncapped.map(row),
+        metric.truncated ? h('span', { role: 'status' }, t('此组仅返回前 40 条限额。')) : null)
+    }
+
     function VertexUsageDetails({ usage, refreshAction }) {
       const [expanded, setExpanded] = React.useState(false)
       const detailsId = React.useId()
@@ -1047,7 +1073,7 @@ window.__ModuleLoader__.load({
         quotaPending.current = request
         setQuotaBusy(true)
         try {
-          const next = await withReadDeadline(() => readQuotas(scope, models), 65_000)
+          const next = parseVertexQuotaResult(unwrap(await withReadDeadline(() => readQuotas(scope, models), 65_000)))
           if (activeRef.current && quotaPending.current === request) setQuota(previous => next?.status === 'error' && previous?.status === 'ok' ? { ...previous, refreshError: next.message || msg('读取配额失败或超时。') } : next)
         } catch {
           if (activeRef.current && quotaPending.current === request) setQuota(previous => previous?.status === 'ok' ? { ...previous, refreshError: msg('读取配额失败或超时。') } : { status: 'error', message: msg('读取配额失败或超时。') })
@@ -1151,21 +1177,19 @@ window.__ModuleLoader__.load({
             quotaOk ? h('p', { style: { margin: 0, opacity: .7 } }, t('配额上次成功读取：{time}', { time: formatVertexTime(quota.fetchedAt) })) : null,
             quota?.refreshError ? h('p', { role: 'status', style: { margin: 0 } }, t('刷新失败，仍显示上次成功的数据。') + ' ' + t(quota.refreshError)) : null,
             quotaMessage ? h('p', { role: 'status', style: { margin: 0 } }, quotaMessage) : null,
+            quotaOk && quota.metrics.some(metric => metric.limits.some(limit => limit.value === -1))
+              ? h('p', { style: { margin: 0, opacity: .8 } }, t('无固定上限仅适用于该项，调用仍可能受共享容量、计费或其他限额约束。')) : null,
             !quotaOk ? null : quota.metrics.length === 0
-                ? h('p', { style: { margin: 0 } }, t('未读取到适用的配额指标。'))
-                : quota.metrics.map(metric => h('div', { key: metric.metric, style: { display: 'grid', gap: '2px' } },
-                    h('span', null, metric.displayName || metric.metric, ' ', h('span', { style: { opacity: .65 } }, metric.unit)),
-                    metric.limits.filter(limit => !limit.dimensions).map((limit, index) => h('span', { key: index, style: { opacity: .8 } }, t('限额：{value}', { value: formatVertexNumber(limit.value) }))),
-                    metric.limits.filter(limit => limit.dimensions).slice(0, 8).map((limit, index) => h('span', { key: `m${index}`, style: { opacity: .8 } },
-                      `${formatVertexQuotaDimensions(limit.dimensions)}: ${formatVertexNumber(limit.value)}`)))),
+              ? h('p', { style: { margin: 0 } }, t('未读取到适用的配额指标。'))
+              : quota.metrics.map(metric => h(VertexQuotaGroup, { key: metric.metric + metric.unit, metric })),
             quotaOk && quota.usage.length > 0 ? h('div', { style: { display: 'grid', gap: '2px' } },
               h('strong', null, t('Cloud Monitoring：项目最近 1 小时内各序列的最新采样')),
               h('p', { style: { margin: 0, opacity: .7 } }, t('按采样标注区域，不是过去一小时的总量，也不是剩余额度。')),
               ...quota.usage.slice(0, 8).map((point, index) => h('span', { key: index, style: { opacity: .8 } },
-                `${[point.metric.split('/').pop() ?? point.metric, point.location ?? t('区域未知'), formatVertexQuotaDimensions(point.dimensions)].filter(Boolean).join(' · ')}: ${formatVertexNumber(point.value)} · ${point.endTime.replace('T', ' ').replace('Z', ' UTC')}`)),
+                `${[quotaLabel(point.metric, undefined, point.location), point.location ?? t('区域未知'), formatVertexQuotaDimensions(point.dimensions)].filter(Boolean).join(' · ')}: ${formatVertexNumber(point.value)} · ${point.endTime.replace('T', ' ').replace('Z', ' UTC')}`)),
               quota.usage.length > 8 ? h('p', { style: { margin: 0 } }, t('仅显示前 8 条采样。')) : null)
-              : quotaOk && !quota.monitoringMessage ? h('p', { style: { margin: 0, opacity: .7 } }, t('Cloud Monitoring 未返回配额用量数据（Google 仅对部分项目导出）；请以控制台「配额与系统限制」为准。')) : null,
-            quotaOk && quota.monitoringMessage ? h('p', { role: 'status', style: { margin: 0, opacity: .7 } }, t(quota.monitoringMessage)) : null) : null,
+              : quotaOk && !quota.monitoringMessage ? h('p', { style: { margin: 0, opacity: .7 } }, t('Cloud Monitoring 未返回配额用量数据。可在控制台「配额与系统限制」中核对。')) : null,
+            quotaOk && quota.monitoringMessage ? h('p', { role: 'status', style: { margin: 0, opacity: .7 } }, quota.monitoringMessage.split('；').map(message => t(message)).join(' ')) : null) : null,
           !localOnly ? h(VertexPriceCatalog, { pricing, refreshing: pricingBusy, available: Boolean(readPricing), onRefresh: fetchPrices }) : null))
     }
 
@@ -1552,10 +1576,13 @@ window.__ModuleLoader__.load({
       const editingDisabled = loading || saving || !view || !writable
       const savedVertexScope = vertexScope(baseline.current)
       const savedVertexModelLines = baseline.current.vertexModels
+      const savedOverrides = baseline.current[OVERRIDES_KEY]
       const savedVertexModels = React.useMemo(() => {
-        const ids = vertexModelLines(savedVertexModelLines)
-        return ids.length > 0 ? ids : undefined
-      }, [savedVertexModelLines])
+        const overrides = rawOverrides(savedOverrides)
+        const ids = vertexModelRows(savedVertexModelLines).map(({ id, name }) => canonicalOverride(id, overrides[id]).target || name)
+          .filter(id => VERTEX_MODEL_PATTERN.test(id) && !isNonChatModel(id))
+        return ids.length > 0 ? [...new Set(ids)] : undefined
+      }, [savedVertexModelLines, savedOverrides])
       const vertexConnectionKey = JSON.stringify(VERTEX_CONNECTION_FIELDS.map(key => baseline.current[key]))
       const vertexEnabled = baseline.current.vertexEnabled === true // A saved connection may inherit its project from the host.
       const vertexUsageKey = JSON.stringify([vertexConnectionKey, savedVertexModels, vertexEnabled])
@@ -1929,12 +1956,11 @@ window.__ModuleLoader__.load({
     }
 
     function parseVertexQuotaRequest(value) {
-      if (value === undefined || value === null) return undefined
-      if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Invalid AgYVertexQuotaRequest')
+      if (!usageRecord(value)) throw new TypeError('Invalid AgYVertexQuotaRequest')
       const scope = parseVertexModelsRequest(value.scope)
       let models
       if (value.models !== undefined) {
-        if (!Array.isArray(value.models) || value.models.length > 256 || !value.models.every(id => typeof id === 'string' && id.length > 0 && id.length <= 128)) throw new TypeError('Invalid AgYVertexQuotaRequest.models')
+        if (!Array.isArray(value.models) || value.models.length > 512 || !value.models.every(id => typeof id === 'string' && id.length > 0 && id.length <= 128)) throw new TypeError('Invalid AgYVertexQuotaRequest.models')
         models = value.models
       }
       return { scope, ...(models === undefined ? {} : { models }) }
@@ -1969,8 +1995,15 @@ window.__ModuleLoader__.load({
     }
 
     function parseVertexQuotaResult(value) {
-      if (value?.status === 'error') return { status: 'error', message: value.message }
-      if (value?.status !== 'ok' || !Array.isArray(value.metrics) || !Array.isArray(value.usage)) throw new Error(msg('Vertex AI 配额返回格式无效'))
+      if (value?.status === 'error' && typeof value.message === 'string') return { status: 'error', message: value.message }
+      const dimensions = x => usageRecord(x) && Object.values(x).every(dim => typeof dim === 'string')
+      if (value?.status !== 'ok' || !validTime(value.fetchedAt) || !Array.isArray(value.metrics) || value.metrics.length > 32
+        || !value.metrics.every(m => usageRecord(m) && typeof m.metric === 'string' && typeof m.unit === 'string' && typeof m.displayName === 'string'
+          && (m.truncated === undefined || typeof m.truncated === 'boolean') && Array.isArray(m.limits) && m.limits.length <= 40
+          && m.limits.every(l => usageRecord(l) && (l.value === -1 || usageCount(l.value)) && (l.dimensions === undefined || dimensions(l.dimensions))))
+        || !Array.isArray(value.usage) || value.usage.length > 128 || !value.usage.every(p => usageRecord(p) && typeof p.metric === 'string'
+          && Number.isFinite(p.value) && p.value >= 0 && validTime(p.endTime) && dimensions(p.dimensions) && (p.location === undefined || typeof p.location === 'string'))
+        || (value.monitoringMessage !== undefined && typeof value.monitoringMessage !== 'string')) throw new Error(msg('Vertex AI 配额返回格式无效'))
       return value
     }
 
@@ -2003,7 +2036,7 @@ window.__ModuleLoader__.load({
       id: `${CLIENT_PACKAGE}#agyVertex/quotas`,
       service: 'agyVertex', namespace: 'agyVertex', method: 'quotas',
       invocation: { kind: 'direct' },
-      parameters: [{ name: 'request', wire: 'request', source: 'json', acceptsUndefined: true, codec: strictCodec(`${CLIENT_PACKAGE}#AgYVertexQuotaRequest`, parseVertexQuotaRequest) }],
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: strictCodec(`${CLIENT_PACKAGE}#AgYVertexQuotaRequest`, parseVertexQuotaRequest) }],
       result: strictCodec(`${CLIENT_PACKAGE}#AgYVertexQuotaResult`, parseVertexQuotaResult),
     }
     const AGY_VERTEX_PRICING = {
@@ -2032,7 +2065,7 @@ window.__ModuleLoader__.load({
       return async (scope, models) => {
         const service = ctx.get('remote.agyVertex')
         if (typeof service?.quotas !== 'function') return { status: 'error', message: t('Vertex AI 配额服务未就绪。') }
-        return await withTimeout(service.quotas({ scope, models }), 75_000, msg('读取 Vertex AI 配额超时，请重试。'))
+        return await withTimeout(service.quotas(models === undefined ? { scope } : { scope, models }), 75_000, msg('读取 Vertex AI 配额超时，请重试。'))
       }
     }
     function makeVertexPricingReader(ctx) {

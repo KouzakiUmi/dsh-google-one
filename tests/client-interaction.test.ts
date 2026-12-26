@@ -794,7 +794,7 @@ describe('settings card with real React state and effects', () => {
     expect(readQuotas).not.toHaveBeenCalled()
     await act(async () => { button(renderer, '联网查配额').props.onClick() })
     expect(readQuotas.mock.calls).toEqual([[{ project: 'fixture-project', location: 'global' }, ['gemini-3.7-flash']]])
-    for (const expected of ['配额限额（Service Usage）', 'Global generate content requests', 'gemini-3.7-flash-qcd: 600', 'Cloud Monitoring 未返回配额用量数据']) expect(subtreeText(page)).toContain(expected)
+    for (const expected of ['配额限额（Service Usage）', 'global · 内容生成 · 请求数 · 每分钟', 'gemini-3.7-flash-qcd: 600', 'Cloud Monitoring 未返回配额用量数据']) expect(subtreeText(page)).toContain(expected)
     expect(readPrices.mock.calls).toEqual([[false]])
     expect(readModels).not.toHaveBeenCalled()
     expect(service.mutate).not.toHaveBeenCalled()
@@ -1174,12 +1174,37 @@ it('supports keyboard navigation and limits the Vertex credential report to its 
   expect(renderedText(renderer)).toContain('无法读取 Vertex AI 凭据状态')
 })
 
+it('queries the saved wire model and displays daily, minute, zero and unbounded quotas despite Monitoring denial', async () => {
+  const settings = transport(document({ vertexEnabled: true, vertexProject: 'fixture-project', vertexLocation: 'global',
+    vertexModels: ['gemini-4-neon', 'gemini-helium'], modelOverrides: { 'vertex-ai-gemini-4-neon': { target: 'gemini-helium' } } }))
+  const { codecs } = loadCard()
+  const parse = codecs.get('agyVertex.quotas')!
+  const metric = 'aiplatform.googleapis.com/global_generate_content_input_tokens_per_minute_per_base_model'
+  const group = (unit: string, value: number) => ({ metric, displayName: 'Input tokens per minute', unit,
+    limits: [{ value, dimensions: { base_model: 'gemini-4-helium-qcd' } }] })
+  const data = { status: 'ok', fetchedAt: '2026-12-01T00:00:00Z', usage: [],
+    metrics: [group('1/min/{project}/{base_model}', 0), group('1/d/{project}/{base_model}', -1)],
+    monitoringMessage: 'Cloud Monitoring 需要项目启用计费才能读取采样（403）。' }
+  expect(() => parse({ ...data, metrics: [group('1/min/{project}', -2)] })).toThrow()
+  const read = vi.fn(async () => parse(data))
+  const { renderer } = await mount(settings.remote, undefined, undefined, undefined, read)
+  await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
+  await act(async () => { await button(renderer, '联网查配额').props.onClick() })
+  expect(read.mock.calls).toEqual([[{ project: 'fixture-project', location: 'global' }, ['gemini-helium']]])
+  const text = subtreeText(renderer.root.findByProps({ 'aria-label': '配额限额（Service Usage）' }))
+  expect(text).toContain('输入 token · 每分钟gemini-4-helium-qcd: 0')
+  expect(text).toContain('输入 token · 每日gemini-4-helium-qcd: 无固定上限')
+  expect(text).toContain('启用计费')
+  expect(text).not.toContain('未返回配额用量数据')
+})
+
 it('keeps the last Vertex quota after a failed refresh and labels sample region and time', async () => {
   const service = transport(document({ vertexEnabled: true, vertexProject: 'fixture-project', vertexLocation: 'global' }))
   const read = vi.fn()
     .mockResolvedValueOnce({ status: 'ok', fetchedAt: '2026-11-29T12:00:00Z',
       metrics: [], usage: [{ metric: 'aiplatform.googleapis.com/requests', location: 'asia-east1', endTime: '2026-11-29T11:57:00Z', dimensions: { base_model: 'gemini-4-hydrogen' }, value: 12 }] })
     .mockResolvedValueOnce({ status: 'error', message: 'fixture refresh failed' })
+    .mockResolvedValueOnce({ status: 'ok', metrics: [null], usage: [] })
   const { renderer } = await mount(service.remote, undefined, undefined, undefined, read)
   await act(async () => { button(renderer, 'Vertex AI').props.onClick() })
   expect(read).not.toHaveBeenCalled()
@@ -1191,6 +1216,9 @@ it('keeps the last Vertex quota after a failed refresh and labels sample region 
   expect(read).toHaveBeenCalledTimes(2)
   const result = renderedText(renderer)
   for (const value of ['asia-east1', '2026-11-29 11:57:00 UTC', '配额上次成功读取', '刷新失败，仍显示上次成功的数据', 'fixture refresh failed']) expect(result).toContain(value)
+  await act(async () => { await checkQuotas().props.onClick() })
+  expect(renderedText(renderer)).toContain('asia-east1')
+  expect(renderedText(renderer)).toContain('刷新失败，仍显示上次成功的数据')
 })
 
 it('keeps the last AI Studio model catalog if a manual refresh fails', async () => {

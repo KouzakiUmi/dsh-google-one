@@ -118,9 +118,16 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" scripts/check-desktop-compat.cjs
 | 检查 | 已覆盖与仍需实测的范围 |
 |---|---|
 | 构建与测试 | `npm run check` 执行类型检查、Vitest 及生产构建。`tests/client-interaction.test.ts` 使用真实 React 状态与效果，覆盖凭据缺失和只读、显式 Vertex 检查、四种模式、保留旧路径、跨范围迟到结果、共享代理草稿、按需用量与键盘页签。 |
+| Vertex 联网查配额 | `tests/vertex-remote.test.ts` 将严格解码结果交给服务方法，核对 `scope` 结构和发送前后的配置检查。`tests/vertex-quota.test.ts` 覆盖完整编码的指标名、`view=FULL`、四类位置、按周期和区域筛选、监控路径与采样失败。`tests/client-interaction.test.ts` 验证实际映射模型、零值、无固定上限及失败后保留数据。 |
 | Vertex 凭据边界 | `tests/vertex-adc.test.ts`、`tests/vertex-remote.test.ts` 使用隔离文件与模拟 HTTP/子进程，核对显式来源、获取令牌的行为和状态投影。真实 Google 项目逐一验证四种方式、IAM 与计费权限仍需单独执行。 |
 | Colab 工具 | `tests/colab.test.ts`、`tests/colab-sessions.test.ts` 和 `tests/colab-files.test.ts` 使用模拟运行时验证审批、命名目标、创建与回收、代码执行、文件范围、附件与传输完整性。CLI 命令依据 0.8.0，上游支持 Linux/macOS。真实 Colab 配额、VM 分配、Notebook 输出、文件传输和停止后的资源释放仍需授权账号验收。[Colab 验证范围](colab.md#验证范围) |
 | 本机 Desktop | 在 DSH NEXT 2.0.25-next / Core 0.2.3-alpha.3 的真实设置窗口核对侧栏和页内标题均为 Google One。Vertex 下拉菜单显示四种来源，试选服务账号会显示路径输入、暂停检查未保存的凭据；撤销可恢复原来源。此检查未发起 Google 推理。 |
+
+### 2026-12-27 · 联网查配额复核（Asia/Hong_Kong）
+
+在独立进程中加载本机 DSH Core 0.3.0-rc.4 的 Typert Gateway。原版 0.4.3 的参数在服务入口触发 `Invalid AgYVertexModelsRequest`。直接核对 Google 接口时，原来的 6 个短指标名均返回 400，换为带服务前缀的完整指标名并请求 FULL 视图后均返回 200。
+
+Chromium 以 375 像素宽度加载生产客户端，模拟设置壳将配额请求送入真实网关和已配置项目。点击一次，在 `global` 读到 4 组共 28 条限额，展开可见 Helium。Cloud Monitoring 因项目计费要求返回 403，已验证提示与限额并列显示。成功采样、分页与超时仅做模拟验证。未替换运行中的插件，未发起推理，未改动云端配置。
 
 ## 0.1.0 历史验证矩阵
 

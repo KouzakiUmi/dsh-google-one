@@ -87,7 +87,15 @@ function installPreviewHost() {
         return { status: 'ok', pacificDay, since, storage, minute: today, today, models: [{ model: ids[0], minute: today, today }], ...(cost ? { cost } : {}) }
       },
       quotas: async () => fault ? { status: 'error', message: errorMessage }
-        : { status: 'ok', fetchedAt: new Date().toISOString(), metrics: [], usage: [] },
+        : { status: 'ok', fetchedAt: new Date().toISOString(),
+          metrics: ['min', 'd'].map(period => ({
+            metric: 'aiplatform.googleapis.com/global_generate_content_input_tokens_per_minute_per_base_model',
+            displayName: 'Global generate content input tokens per minute per base model', unit: '1/' + period + '/{project}/{base_model}',
+            limits: ids.map((base_model, i) => ({ dimensions: { base_model }, value: i === 2 && period === 'min' ? 5000 : -1 })),
+          })),
+          ...(partial ? { usage: [], monitoringMessage: 'Cloud Monitoring 需要项目启用计费才能读取采样（403）。' }
+            : { usage: [{ metric: 'aiplatform.googleapis.com/quota/global_generate_content_requests_per_minute_per_project_per_base_model/usage',
+              location: 'global', dimensions: { base_model: ids[0] }, value: 3, endTime: new Date().toISOString() }] }) },
       pricing: async ({ refresh } = {}) => {
         if (refresh) price = fault ? { ...price, refreshError: errorMessage } : { status: 'ok', fetchedAt: new Date().toISOString(),
           source: 'catalog', currency: 'USD', stale: false, models: priceRows }

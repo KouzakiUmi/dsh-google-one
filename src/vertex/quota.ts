@@ -1,16 +1,21 @@
-
 const SERVICE_USAGE = 'https://serviceusage.googleapis.com/v1beta1'
 const MONITORING = 'https://monitoring.googleapis.com/v3'
 const SERVICE = 'aiplatform.googleapis.com'
-const MONITORED_METRICS = [
-  'aiplatform.googleapis.com/generate_content_requests_per_minute_per_project_per_base_model',
-  'aiplatform.googleapis.com/generate_content_input_tokens_per_minute_per_base_model',
-  'aiplatform.googleapis.com/global_generate_content_requests_per_minute_per_project_per_base_model',
-  'aiplatform.googleapis.com/global_generate_content_input_tokens_per_minute_per_base_model',
-] as const
+const GENERATE_METRICS = [
+  'generate_content_requests_per_minute_per_project_per_base_model',
+  'generate_content_input_tokens_per_minute_per_base_model',
+  'generate_content_output_tokens_per_minute_per_base_model',
+]
+// Monitoring time series have different names from Service Usage quota resources.
+const MONITORED_METRICS = GENERATE_METRICS.slice(0, 2).flatMap(name => [
+  `${SERVICE}/quota/${name}/usage`, `${SERVICE}/quota/global_${name}/usage`,
+])
 const MAX_MONITORING_PAGES = 3
+// ADC can take 25 s of the Host's 60 s deadline. Bound each subsequent stage separately.
+const QUOTA_STAGE_MS = 15_000
 
 export interface VertexQuotaLimit {
+  /** Service Usage reports -1 when this bucket has no fixed limit. */
   value: number
   dimensions?: Record<string, string>
 }
@@ -19,6 +24,7 @@ export interface VertexQuotaMetric {
   displayName: string
   unit: string
   limits: VertexQuotaLimit[]
+  truncated?: boolean
 }
 export interface VertexQuotaUsagePoint {
   metric: string
@@ -42,41 +48,20 @@ export interface VertexQuotaRequest {
 export type VertexQuotaResult = VertexQuotaSnapshot | { status: 'error'; message: string }
 
 function metricsForLocation(location: string): string[] {
-  const global = [
-    'global_generate_content_requests_per_minute_per_project_per_base_model',
-    'global_generate_content_input_tokens_per_minute_per_base_model',
-    'global_generate_content_output_tokens_per_minute_per_base_model',
-    'global_online_prediction_requests_per_base_model',
-    'global_online_prediction_input_tokens_per_minute_per_base_model',
-    'global_online_prediction_output_tokens_per_minute_per_base_model',
-  ]
-  const us = [
-    'us_multi_region_online_prediction_requests_per_base_model',
-    'us_multi_region_online_prediction_input_tokens_per_minute_per_base_model',
-    'us_multi_region_online_prediction_output_tokens_per_minute_per_base_model',
-  ]
-  const eu = [
-    'eu_multi_region_online_prediction_requests_per_base_model',
-    'eu_multi_region_online_prediction_input_tokens_per_minute_per_base_model',
-    'eu_multi_region_online_prediction_output_tokens_per_minute_per_base_model',
-  ]
-  const regional = [
-    'generate_content_requests_per_minute_per_project_per_base_model',
-    'generate_content_input_tokens_per_minute_per_base_model',
-    'generate_content_output_tokens_per_minute_per_base_model',
-    'online_prediction_requests_per_base_model',
-    'online_prediction_input_tokens_per_minute_per_base_model',
-    'online_prediction_output_tokens_per_minute_per_base_model',
-  ]
-  if (location === 'global') return [...global]
-  if (location === 'us') return [...global.slice(0, 3), ...us]
-  if (location === 'eu') return [...global.slice(0, 3), ...eu]
-  return [...regional]
+  const generatePrefix = ['global', 'us', 'eu'].includes(location) ? 'global_' : ''
+  const predictionPrefix = location === 'us' || location === 'eu' ? location + '_multi_region_' : generatePrefix
+  return [
+    ...GENERATE_METRICS.map(name => generatePrefix + name),
+    predictionPrefix + 'online_prediction_requests_per_base_model',
+    predictionPrefix + 'online_prediction_input_tokens_per_minute_per_base_model',
+    predictionPrefix + 'online_prediction_output_tokens_per_minute_per_base_model',
+  ].map(name => SERVICE + '/' + name)
 }
 
 /** 归一化模型 ID：去掉非计费维度的后缀（qcd / latest / preview / ga / exp 等）。 */
 function normalizeModel(value: string): string {
   return value.toLowerCase().replace(/-(qcd|latest|preview|experimental|exp|ga)(?=-|$)/gu, '').replace(/-+/gu, '-')
+    .replace(/^gemini-4-helium$/u, 'gemini-helium')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -84,51 +69,57 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function limitValue(value: unknown): number | undefined {
-  if (typeof value !== 'string' || value.length === 0) return undefined
+  if (typeof value !== 'string' || !/^(?:-1|[0-9]+)$/u.test(value)) return undefined
   const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : undefined
+  return Number.isSafeInteger(parsed) ? parsed : undefined
 }
 
-async function getJson(url: string, token: string, signal: AbortSignal, fetcher: typeof fetch, project: string, headers: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
-  const response = await fetcher(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'x-goog-user-project': project, ...headers }, signal, redirect: 'error' })
+async function getJson(url: string, token: string, signal: AbortSignal, fetcher: typeof fetch, project: string): Promise<{ status: number; body: unknown }> {
+  const response = await fetcher(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'x-goog-user-project': project }, signal, redirect: 'error' })
   const text = await response.text()
   let body: unknown
   try { body = JSON.parse(text) } catch { body = text }
   return { status: response.status, body }
 }
 
-function parseMetric(body: unknown, metricName: string, models: string[] | undefined): VertexQuotaMetric | undefined {
-  if (!isRecord(body)) return undefined
-  const limitsRaw = body.consumerQuotaLimits
-  if (!Array.isArray(limitsRaw)) return undefined
-  const wanted = models === undefined ? undefined : new Set(models.map(normalizeModel))
-  const limits: VertexQuotaLimit[] = []
-  for (const limit of limitsRaw) {
+function parseMetric(body: unknown, metric: string, location: string, wanted: Set<string> | undefined): VertexQuotaMetric[] | undefined {
+  if (!isRecord(body) || !Array.isArray(body.consumerQuotaLimits)) return undefined
+  // A single metric can have both daily and per-minute limits. Its top-level unit is typically just "1".
+  const byUnit = new Map<string, VertexQuotaMetric>()
+  for (const limit of body.consumerQuotaLimits) {
     if (!isRecord(limit) || !Array.isArray(limit.quotaBuckets)) continue
+    const unit = typeof limit.unit === 'string' ? limit.unit : typeof body.unit === 'string' ? body.unit : ''
     for (const bucket of limit.quotaBuckets) {
       if (!isRecord(bucket)) continue
-      const raw = limitValue(bucket.effectiveLimit ?? bucket.defaultLimit)
-      if (raw === undefined || raw < 0 || (bucket.effectiveLimit === '-1' && bucket.defaultLimit === '-1')) continue
-      const dimensions = isRecord(bucket.dimensions)
-        ? Object.fromEntries(Object.entries(bucket.dimensions).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-        : undefined
-      if (wanted !== undefined && dimensions !== undefined) {
-        const base = dimensions.base_model ?? dimensions.base_model_id_and_resolution
-        if (base !== undefined && ![...wanted].some(model => model === normalizeModel(base))) continue
+      const value = limitValue(bucket.effectiveLimit ?? bucket.defaultLimit)
+      if (value === undefined) continue
+      const dimensions = isRecord(bucket.dimensions) ? bucket.dimensions : {}
+      if (!Object.values(dimensions).every(dim => typeof dim === 'string')) continue
+      const region = dimensions.region ?? dimensions.location
+      if (region !== undefined && region !== location) continue
+      const base = dimensions.base_model ?? dimensions.base_model_id_and_resolution
+      if (typeof base === 'string' && wanted && !wanted.has(normalizeModel(base))) continue
+      let group = byUnit.get(unit)
+      if (!group) {
+        group = { metric, displayName: typeof body.displayName === 'string' ? body.displayName : metric, unit, limits: [] }
+        byUnit.set(unit, group)
       }
-      limits.push({ value: raw, ...(dimensions === undefined || Object.keys(dimensions).length === 0 ? {} : { dimensions }) })
-      if (limits.length >= 40) break
+      if (group.limits.length >= 40) { group.truncated = true; break }
+      group.limits.push(Object.keys(dimensions).length ? { value, dimensions: dimensions as Record<string, string> } : { value })
     }
-    if (limits.length >= 40) break
   }
-  return {
-    metric: metricName,
-    displayName: typeof body.displayName === 'string' ? body.displayName : metricName,
-    unit: typeof body.unit === 'string' ? body.unit : typeof (limitsRaw[0] as Record<string, unknown> | undefined)?.unit === 'string'
-      ? (limitsRaw[0] as Record<string, unknown>).unit as string
-      : '',
-    limits,
+  return [...byUnit.values()]
+}
+
+function monitoringError(status: number, body: unknown): string {
+  if (status !== 403) return 'Cloud Monitoring HTTP ' + status
+  const error = isRecord(body) && isRecord(body.error) ? body.error : {}
+  const reasons = Array.isArray(error.details) ? error.details.filter(isRecord).map(d => d.reason) : []
+  if (reasons.includes('BILLING_DISABLED') || (typeof error.message === 'string' && /requires billing to be enabled/i.test(error.message))) {
+    return 'Cloud Monitoring 需要项目启用计费才能读取采样（403）。'
   }
+  if (reasons.includes('SERVICE_DISABLED')) return '项目未启用 Cloud Monitoring API（403）。'
+  return 'Cloud Monitoring 拒绝读取采样（403），请检查 API 状态和 monitoring.timeSeries.list 权限。'
 }
 
 function latestPoint(series: unknown, metric: string): VertexQuotaUsagePoint | undefined {
@@ -152,6 +143,7 @@ function latestPoint(series: unknown, metric: string): VertexQuotaUsagePoint | u
 async function fetchUsage(project: string, selectedLocation: string, token: string, signal: AbortSignal, fetcher: typeof fetch): Promise<{ points: VertexQuotaUsagePoint[]; message?: string }> {
   const endTime = new Date()
   const startTime = new Date(endTime.getTime() - 60 * 60_000)
+  const monitoringSignal = AbortSignal.any([signal, AbortSignal.timeout(QUOTA_STAGE_MS)])
   const byMetric = await Promise.all(MONITORED_METRICS.map(async metric => {
     const points: VertexQuotaUsagePoint[] = []
     const params = new URLSearchParams({
@@ -164,13 +156,12 @@ async function fetchUsage(project: string, selectedLocation: string, token: stri
     for (let page = 0; page < MAX_MONITORING_PAGES; page++) {
       let result: { status: number; body: unknown }
       try {
-        result = await getJson(`${MONITORING}/projects/${encodeURIComponent(project)}/timeSeries?${params}`, token, signal, fetcher, project)
-      } catch (error) {
-        if (signal.aborted) throw error
-        return { points, message: 'Cloud Monitoring 请求失败。' }
+        result = await getJson(`${MONITORING}/projects/${encodeURIComponent(project)}/timeSeries?${params}`, token, monitoringSignal, fetcher, project)
+      } catch {
+        return { points, message: monitoringSignal.aborted ? 'Cloud Monitoring 采样读取超时。' : 'Cloud Monitoring 请求失败。' }
       }
       if (result.status === 404) break
-      if (result.status !== 200) return { points, message: `Cloud Monitoring HTTP ${result.status}` }
+      if (result.status !== 200) return { points, message: monitoringError(result.status, result.body) }
       if (!isRecord(result.body) || (result.body.timeSeries !== undefined && !Array.isArray(result.body.timeSeries))) {
         return { points, message: 'Cloud Monitoring 返回格式无效。' }
       }
@@ -209,42 +200,39 @@ export async function fetchVertexQuota(options: {
 }): Promise<VertexQuotaResult> {
   const { project, location, token, signal, models, fetch: fetcher } = options
   const metricNames = metricsForLocation(location)
+  const wanted = models?.length ? new Set(models.map(normalizeModel)) : undefined
   const metrics: VertexQuotaMetric[] = []
   const problems: string[] = []
   let denied = 0
   let readable = 0
+  const limitsSignal = AbortSignal.any([signal, AbortSignal.timeout(QUOTA_STAGE_MS)])
   await Promise.all(metricNames.map(async (metricName) => {
-    const url = `${SERVICE_USAGE}/projects/${encodeURIComponent(project)}/services/${SERVICE}/consumerQuotaMetrics/${encodeURIComponent(metricName)}`
+    const url = `${SERVICE_USAGE}/projects/${encodeURIComponent(project)}/services/${SERVICE}/consumerQuotaMetrics/${encodeURIComponent(metricName)}?view=FULL`
     try {
-      const result = await getJson(url, token, signal, fetcher, project)
+      const result = await getJson(url, token, limitsSignal, fetcher, project)
       if (result.status === 401 || result.status === 403) { denied++; return }
       if (result.status === 404) return // 该指标不存在，不等同于无权限。
       if (result.status !== 200) {
         problems.push(`Service Usage HTTP ${result.status}`)
         return
       }
+      const parsed = parseMetric(result.body, metricName, location, wanted)
+      if (!parsed) { problems.push('Service Usage 配额返回格式无效。'); return }
       readable++
-      const parsed = parseMetric(result.body, metricName, models)
-      if (parsed !== undefined && parsed.limits.length > 0) metrics.push(parsed)
-    } catch (error) {
-      if (signal.aborted) throw error
-      problems.push('Service Usage 配额请求失败。')
+      metrics.push(...parsed)
+    } catch {
+      problems.push(limitsSignal.aborted ? 'Service Usage 配额读取超时。' : 'Service Usage 配额请求失败。')
     }
   }))
   if (signal.aborted) return { status: 'error', message: '配额读取已取消。' }
   if (readable === 0 && denied > 0) {
     return { status: 'error', message: 'Service Usage 拒绝读取配额（401/403），请检查凭据与项目权限。' }
   }
-  if (readable === 0 && problems.length > 0) return { status: 'error', message: 'Service Usage 配额读取失败，请重试。' }
+  if (readable === 0 && problems.length > 0) return { status: 'error', message: problems[0]! }
   if (denied > 0) problems.push('Service Usage 的部分配额指标无权读取（401/403）。')
-  let usage: { points: VertexQuotaUsagePoint[]; message?: string }
-  try {
-    usage = await fetchUsage(project, location, token, signal, fetcher)
-  } catch (error) {
-    if (signal.aborted) return { status: 'error', message: '配额读取已取消。' }
-    usage = { points: [], message: 'Cloud Monitoring 请求失败。' }
-  }
-  const message = [...problems, usage.message].filter(Boolean).join('；')
+  const usage = await fetchUsage(project, location, token, signal, fetcher)
+  if (signal.aborted) return { status: 'error', message: '配额读取已取消。' }
+  const message = [...new Set(problems), usage.message].filter(Boolean).join('；')
   return {
     status: 'ok',
     fetchedAt: new Date().toISOString(),
